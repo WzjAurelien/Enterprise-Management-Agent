@@ -1,0 +1,30 @@
+.DS_Store
+**/.DS_Store
+
+# Local secrets and runtime state
+.env
+**/.env
+v1/mysql-data/
+v1/mysql.sock
+v1/mysql.sock.lock
+v1/mysql.pid
+v1/mysql-error.log
+*.log
+
+# Python
+.venv/
+**/.venv/
+__pycache__/
+**/__pycache__/
+.pytest_cache/
+**/.pytest_cache/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.coverage
+htmlcov/
+
+# Editors
+.vscode/
+.idea/

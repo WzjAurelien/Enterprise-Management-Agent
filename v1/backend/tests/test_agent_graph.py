@@ -1,0 +1,572 @@
+from datetime import datetime
+from typing import Any
+
+import pytest
+
+from maixu_agent.agent.graph import InvestigationGraph
+from maixu_agent.agent.providers import FixtureModelProvider
+from maixu_agent.domain.agent import (
+    AgentPlan,
+    AgentPlanStep,
+    GoalSpec,
+    GroundedAnswer,
+    GroundedFinding,
+    NextActionDecision,
+    NextActionType,
+    PlanStepType,
+    ToolObservation,
+)
+from maixu_agent.domain.missions import MissionRead
+
+
+class FakeRepository:
+    def __init__(self) -> None:
+        self.version = 0
+        self.completed: list[tuple[int, bool]] = []
+        self.runtime_steps: list[tuple[int, AgentPlanStep]] = []
+
+    def save_plan(self, mission_id: int, plan: AgentPlan):
+        self.version += 1
+        return 100 + self.version, self.version, {plan.steps[0].step_key: 200}
+
+    def complete_plan(self, plan_id: int, succeeded: bool) -> None:
+        self.completed.append((plan_id, succeeded))
+
+    def append_plan_step(self, plan_id: int, step: AgentPlanStep) -> int:
+        self.runtime_steps.append((plan_id, step))
+        return 300 + len(self.runtime_steps)
+
+
+class FakeToolRegistry:
+    def supports(self, tool_name: str) -> bool:
+        return tool_name == "get_order_fulfillment_risk"
+
+    def execute(
+        self,
+        tool_name: str,
+        mission_id: int,
+        plan_step_id: int | None,
+        tool_input: dict[str, Any],
+    ) -> dict[str, Any]:
+        return {
+            "invocation_no": "INV-TEST",
+            "order_no": tool_input["order_no"],
+            "lines": [
+                {
+                    "item_code": "FG-CROISSANT-60",
+                    "shortage_qty": "140.000",
+                }
+            ],
+            "evidence": [{"evidence_no": "EVD-TEST"}],
+        }
+
+
+class EmptyToolRegistry(FakeToolRegistry):
+    def execute(
+        self,
+        tool_name: str,
+        mission_id: int,
+        plan_step_id: int | None,
+        tool_input: dict[str, Any],
+    ) -> dict[str, Any]:
+        return {
+            "invocation_no": f"INV-EMPTY-{plan_step_id}",
+            "order_no": tool_input["order_no"],
+            "lines": [],
+            "evidence": [],
+        }
+
+
+class FlakyToolRegistry(FakeToolRegistry):
+    def __init__(self) -> None:
+        self.attempts = 0
+
+    def execute(
+        self,
+        tool_name: str,
+        mission_id: int,
+        plan_step_id: int | None,
+        tool_input: dict[str, Any],
+    ) -> dict[str, Any]:
+        self.attempts += 1
+        if self.attempts == 1:
+            raise ConnectionError("temporary database connection failure")
+        return super().execute(tool_name, mission_id, plan_step_id, tool_input)
+
+
+class DependentStepProvider:
+    provider_name = "test"
+    model_name = "test-dependent-steps"
+    agent_mode = "TEST"
+
+    def understand(self, mission: MissionRead) -> GoalSpec:
+        return GoalSpec(
+            objective="调查订单和客户信用风险",
+            constraints=mission.constraints,
+            success_criteria=mission.success_criteria,
+            related_entities=["SO-20260916-001"],
+            ambiguities=[],
+        )
+
+    def create_plan(
+        self,
+        mission: MissionRead,
+        goal: GoalSpec,
+        feedback: list[str] | None = None,
+    ) -> AgentPlan:
+        return AgentPlan(
+            summary="先查询订单，再用订单结果中的客户编码查询信用风险。",
+            steps=[
+                AgentPlanStep(
+                    step_key="query_order",
+                    step_type=PlanStepType.QUERY,
+                    title="查询订单",
+                    description="取得订单和客户编码。",
+                    tool_name="get_order_fulfillment_risk",
+                    tool_input={"order_no": "SO-20260916-001"},
+                ),
+                AgentPlanStep(
+                    step_key="query_credit",
+                    step_type=PlanStepType.QUERY,
+                    title="查询信用风险",
+                    description="使用订单结果中的客户编码查询信用暴露。",
+                    depends_on=["query_order"],
+                    tool_name="get_customer_credit_exposure",
+                    tool_input={
+                        "customer_code": "{{steps.query_order.customer_code}}"
+                    },
+                ),
+            ],
+        )
+
+    def synthesize(self, mission, goal, plan, observations, validation):
+        return FixtureModelProvider().synthesize(
+            mission, goal, plan, observations, validation
+        )
+
+    def decide_next(
+        self,
+        mission,
+        goal,
+        plan,
+        observations,
+        remaining_calls,
+        feedback=None,
+    ):
+        if not observations:
+            return NextActionDecision(
+                action=NextActionType.CALL_TOOL,
+                rationale="先读取订单履约记录。",
+                tool_name="get_order_fulfillment_risk",
+                tool_input={"order_no": "SO-20260916-001"},
+            )
+        if len(observations) == 1:
+            customer_codes = {
+                str(line["customer_code"])
+                for line in observations[0].output["lines"]
+            }
+            assert len(customer_codes) == 1
+            return NextActionDecision(
+                action=NextActionType.CALL_TOOL,
+                rationale="订单记录给出了唯一客户，继续核验其信用暴露。",
+                tool_name="get_customer_credit_exposure",
+                tool_input={"customer_code": customer_codes.pop()},
+            )
+        return NextActionDecision(
+            action=NextActionType.FINISH,
+            rationale="订单和客户信用证据均已取得。",
+        )
+
+
+class DependentStepToolRegistry:
+    def __init__(self) -> None:
+        self.credit_input: dict[str, Any] | None = None
+
+    def supports(self, tool_name: str) -> bool:
+        return tool_name in {
+            "get_order_fulfillment_risk",
+            "get_customer_credit_exposure",
+        }
+
+    def execute(
+        self,
+        tool_name: str,
+        mission_id: int,
+        plan_step_id: int | None,
+        tool_input: dict[str, Any],
+    ) -> dict[str, Any]:
+        if tool_name == "get_order_fulfillment_risk":
+            return {
+                "invocation_no": "INV-ORDER",
+                "lines": [
+                    {"customer_code": "CUS-XINGANG", "shortage_qty": "140"},
+                    {"customer_code": "CUS-XINGANG", "shortage_qty": "0"},
+                ],
+                "evidence": [{"evidence_no": "E1"}, {"evidence_no": "E2"}],
+            }
+        self.credit_input = tool_input
+        return {
+            "invocation_no": "INV-CREDIT",
+            "records": [{"customer_code": tool_input["customer_code"]}],
+            "evidence": [{"evidence_no": "E3"}],
+        }
+
+
+class InvalidCitationProvider(DependentStepProvider):
+    def synthesize(self, mission, goal, plan, observations, validation):
+        return GroundedAnswer(
+            summary="包含无法追溯的结论。",
+            findings=[
+                GroundedFinding(
+                    domain="ORDER",
+                    severity="HIGH",
+                    statement="这条结论没有真实证据。",
+                    evidence_numbers=["EVD-MADE-UP"],
+                    recommended_action="不应执行。",
+                )
+            ],
+            data_gaps=[],
+            next_questions=[],
+        )
+
+
+class RepeatingToolProvider(DependentStepProvider):
+    def decide_next(
+        self,
+        mission,
+        goal,
+        plan,
+        observations,
+        remaining_calls,
+        feedback=None,
+    ):
+        return NextActionDecision(
+            action=NextActionType.CALL_TOOL,
+            rationale="重复读取同一订单。",
+            tool_name="get_order_fulfillment_risk",
+            tool_input={"order_no": "SO-20260916-001"},
+        )
+
+
+class CountingProvider(DependentStepProvider):
+    def __init__(self) -> None:
+        self.decide_calls = 0
+
+    def decide_next(
+        self,
+        mission,
+        goal,
+        plan,
+        observations,
+        remaining_calls,
+        feedback=None,
+    ):
+        self.decide_calls += 1
+        return super().decide_next(
+            mission,
+            goal,
+            plan,
+            observations,
+            remaining_calls,
+            feedback,
+        )
+
+
+def make_mission(mission_id: int, mission_no: str) -> MissionRead:
+    return MissionRead(
+        mission_id=mission_id,
+        mission_no=mission_no,
+        source_type="USER",
+        source_text="调查销售订单 SO-20260916-001 的履约和客户信用风险。",
+        title="订单与信用风险",
+        objective={"goal": "识别履约和信用风险"},
+        constraints=[],
+        success_criteria=[
+            {
+                "key": "evidenced",
+                "description": "风险有证据",
+                "metric": "evidence_coverage",
+                "operator": "EQ",
+                "target": 1,
+            }
+        ],
+        priority="HIGH",
+        mission_status="PLANNING",
+        current_plan_version=0,
+        created_at=datetime(2026, 9, 16, 12, 0),
+        updated_at=datetime(2026, 9, 16, 12, 0),
+    )
+
+
+def test_fixture_provider_can_plan_proactive_operating_scan() -> None:
+    mission = make_mission(2, "MSN-MONITOR")
+    mission = mission.model_copy(
+        update={
+            "source_type": "MONITOR",
+            "source_text": "对公司最近1天经营数据进行主动体检。",
+            "objective": {
+                "goal": "主动发现跨领域经营异常",
+                "required_tool": "scan_operating_anomalies",
+                "as_of_date": None,
+                "lookback_days": 1,
+            },
+        }
+    )
+    provider = FixtureModelProvider()
+
+    goal = provider.understand(mission)
+    plan = provider.create_plan(mission, goal)
+    decision = provider.decide_next(mission, goal, plan, [], 6)
+
+    assert goal.ambiguities == []
+    assert plan.steps[0].tool_name == "scan_operating_anomalies"
+    assert decision.tool_name == "scan_operating_anomalies"
+    assert decision.tool_input == {"as_of_date": None, "lookback_days": 1}
+
+
+def test_investigation_graph_reaches_evidence_ready() -> None:
+    mission = MissionRead(
+        mission_id=1,
+        mission_no="MSN-TEST",
+        source_type="USER",
+        source_text="调查销售订单 SO-20260916-001 的履约风险并提供证据。",
+        title="订单履约风险",
+        objective={"goal": "识别订单缺口"},
+        constraints=[],
+        success_criteria=[
+            {
+                "key": "shortage",
+                "description": "缺口有证据",
+                "metric": "shortage_qty",
+                "operator": "GTE",
+                "target": 0,
+            }
+        ],
+        priority="HIGH",
+        mission_status="PLANNING",
+        current_plan_version=0,
+        created_at=datetime(2026, 9, 16, 12, 0),
+        updated_at=datetime(2026, 9, 16, 12, 0),
+    )
+    repository = FakeRepository()
+    graph = InvestigationGraph(
+        provider=FixtureModelProvider(),
+        tools=FakeToolRegistry(),
+        repository=repository,  # type: ignore[arg-type]
+    )
+
+    state = graph.run(mission)
+
+    assert state["run_status"] == "EVIDENCE_READY"
+    assert state["validation"].evidence_coverage == 1
+    assert len(state["answer"].findings) == 1
+    assert state["plan_version"] == 1
+    assert repository.completed == [(101, True)]
+    assert state["tool_call_count"] == 1
+    assert len(repository.runtime_steps) == 1
+    assert repository.runtime_steps[0][1].step_key.startswith("runtime_1_")
+
+
+def test_investigation_graph_replans_then_blocks_without_evidence() -> None:
+    mission = MissionRead(
+        mission_id=2,
+        mission_no="MSN-EMPTY",
+        source_type="USER",
+        source_text="调查销售订单 SO-20260916-999 的履约风险并提供证据。",
+        title="不存在订单的风险调查",
+        objective={"goal": "识别订单缺口"},
+        constraints=[],
+        success_criteria=[
+            {
+                "key": "shortage",
+                "description": "缺口有证据",
+                "metric": "shortage_qty",
+                "operator": "GTE",
+                "target": 0,
+            }
+        ],
+        priority="MEDIUM",
+        mission_status="PLANNING",
+        current_plan_version=0,
+        created_at=datetime(2026, 9, 16, 12, 0),
+        updated_at=datetime(2026, 9, 16, 12, 0),
+    )
+    repository = FakeRepository()
+    graph = InvestigationGraph(
+        provider=FixtureModelProvider(),
+        tools=EmptyToolRegistry(),
+        repository=repository,  # type: ignore[arg-type]
+        max_replans=1,
+    )
+
+    state = graph.run(mission)
+
+    assert state["run_status"] == "BLOCKED"
+    assert state["replan_count"] == 1
+    assert state["plan_version"] == 2
+    assert state["validation"].evidence_coverage == 0
+    assert state["answer"].findings == []
+    assert state["answer"].data_gaps
+    assert repository.completed == [(102, False)]
+
+
+def test_investigation_graph_resolves_unique_value_from_dependent_step() -> None:
+    mission = MissionRead(
+        mission_id=3,
+        mission_no="MSN-DEPENDENT",
+        source_type="USER",
+        source_text="调查销售订单 SO-20260916-001 的履约和客户信用风险。",
+        title="订单与信用风险",
+        objective={"goal": "识别履约和信用风险"},
+        constraints=[],
+        success_criteria=[
+            {
+                "key": "evidenced",
+                "description": "风险有证据",
+                "metric": "evidence_coverage",
+                "operator": "EQ",
+                "target": 1,
+            }
+        ],
+        priority="HIGH",
+        mission_status="PLANNING",
+        current_plan_version=0,
+        created_at=datetime(2026, 9, 16, 12, 0),
+        updated_at=datetime(2026, 9, 16, 12, 0),
+    )
+    repository = FakeRepository()
+    tools = DependentStepToolRegistry()
+    graph = InvestigationGraph(
+        provider=DependentStepProvider(),  # type: ignore[arg-type]
+        tools=tools,
+        repository=repository,  # type: ignore[arg-type]
+    )
+
+    state = graph.run(mission)
+
+    assert state["run_status"] == "EVIDENCE_READY"
+    assert tools.credit_input == {"customer_code": "CUS-XINGANG"}
+    assert len(state["observations"]) == 2
+    assert len(state["answer"].findings) == 3
+    assert state["tool_call_count"] == 2
+    assert [step.tool_input for _, step in repository.runtime_steps] == [
+        {"order_no": "SO-20260916-001"},
+        {"customer_code": "CUS-XINGANG"},
+    ]
+
+
+def test_investigation_graph_rejects_invented_evidence_citation() -> None:
+    mission = MissionRead(
+        mission_id=4,
+        mission_no="MSN-GROUNDING",
+        source_type="USER",
+        source_text="调查销售订单 SO-20260916-001 并且只能使用数据库证据。",
+        title="证据约束测试",
+        objective={"goal": "验证证据约束"},
+        constraints=[],
+        success_criteria=[
+            {
+                "key": "grounded",
+                "description": "结论均有证据",
+                "metric": "evidence_coverage",
+                "operator": "EQ",
+                "target": 1,
+            }
+        ],
+        priority="HIGH",
+        mission_status="PLANNING",
+        current_plan_version=0,
+        created_at=datetime(2026, 9, 16, 12, 0),
+        updated_at=datetime(2026, 9, 16, 12, 0),
+    )
+    graph = InvestigationGraph(
+        provider=InvalidCitationProvider(),  # type: ignore[arg-type]
+        tools=DependentStepToolRegistry(),
+        repository=FakeRepository(),  # type: ignore[arg-type]
+    )
+
+    with pytest.raises(ValueError, match="unknown evidence"):
+        graph.run(mission)
+
+
+def test_dynamic_loop_rejects_duplicate_tool_call() -> None:
+    repository = FakeRepository()
+    graph = InvestigationGraph(
+        provider=RepeatingToolProvider(),  # type: ignore[arg-type]
+        tools=DependentStepToolRegistry(),
+        repository=repository,  # type: ignore[arg-type]
+    )
+
+    with pytest.raises(ValueError, match="same tool and input"):
+        graph.run(make_mission(5, "MSN-DUPLICATE"))
+
+    assert len(repository.runtime_steps) == 1
+
+
+def test_dynamic_loop_enforces_tool_call_budget() -> None:
+    provider = CountingProvider()
+    repository = FakeRepository()
+    graph = InvestigationGraph(
+        provider=provider,  # type: ignore[arg-type]
+        tools=DependentStepToolRegistry(),
+        repository=repository,  # type: ignore[arg-type]
+        max_tool_calls=1,
+    )
+
+    state = graph.run(make_mission(6, "MSN-BUDGET"))
+
+    assert state["run_status"] == "EVIDENCE_READY"
+    assert state["tool_call_count"] == 1
+    assert provider.decide_calls == 1
+    assert len(repository.runtime_steps) == 1
+
+
+def test_empty_tool_result_is_a_data_gap_not_an_unsupported_claim() -> None:
+    graph = InvestigationGraph(
+        provider=FixtureModelProvider(),
+        tools=FakeToolRegistry(),
+        repository=FakeRepository(),  # type: ignore[arg-type]
+    )
+    state = {
+        "observations": [
+            ToolObservation(
+                step_key="runtime_1_empty",
+                tool_name="get_purchase_arrival_risk",
+                invocation_no="INV-EMPTY",
+                output={"records": [], "evidence": []},
+            ),
+            ToolObservation(
+                step_key="runtime_2_order",
+                tool_name="get_order_fulfillment_risk",
+                invocation_no="INV-ORDER",
+                output={
+                    "lines": [{"shortage_qty": "140"}],
+                    "evidence": [{"evidence_no": "E1"}],
+                },
+            ),
+        ]
+    }
+
+    result = graph._validate_evidence(state)  # type: ignore[arg-type]
+
+    assert result["validation"].passed is True
+    assert result["validation"].evidence_coverage == 1
+    assert result["validation"].missing_items == [
+        "get_purchase_arrival_risk 未返回可验证的业务记录"
+    ]
+
+
+def test_tool_execution_retries_once_after_transient_failure() -> None:
+    tools = FlakyToolRegistry()
+    graph = InvestigationGraph(
+        provider=FixtureModelProvider(),
+        tools=tools,
+        repository=FakeRepository(),  # type: ignore[arg-type]
+        max_tool_retries=1,
+    )
+
+    state = graph.run(make_mission(7, "MSN-RETRY"))
+
+    assert state["run_status"] == "EVIDENCE_READY"
+    assert tools.attempts == 2
+    assert state["tool_call_count"] == 1
