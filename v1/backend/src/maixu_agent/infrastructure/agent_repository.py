@@ -14,6 +14,15 @@ from maixu_agent.domain.decisioning import (
     SolutionPortfolio,
     SolutionRiskAssessment,
 )
+from maixu_agent.domain.frontend import (
+    AgentRunView,
+    EvidenceView,
+    MissionEvidenceResponse,
+    MissionResultResponse,
+    MissionTimelineResponse,
+    TimelineEvent,
+)
+from maixu_agent.domain.missions import MissionRead
 
 
 class AgentRepository:
@@ -271,6 +280,22 @@ class AgentRepository:
                     "agent_run_id": agent_run_id,
                 },
             )
+            connection.execute(
+                text(
+                    """
+                    UPDATE missions
+                    SET mission_status = 'FAILED', completed_at = :completed_at
+                    WHERE mission_id = (
+                        SELECT mission_id FROM agent_runs
+                        WHERE agent_run_id = :agent_run_id
+                    )
+                    """
+                ),
+                {
+                    "completed_at": datetime.now(timezone.utc),
+                    "agent_run_id": agent_run_id,
+                },
+            )
 
     def save_decision_package(
         self,
@@ -397,3 +422,256 @@ class AgentRepository:
             ),
             recent_runs=[ModelUsageRun.model_validate(dict(row)) for row in rows],
         )
+
+    def has_running_run(self, mission_id: int) -> bool:
+        with self.engine.connect() as connection:
+            count = connection.execute(
+                text(
+                    "SELECT COUNT(*) FROM agent_runs "
+                    "WHERE mission_id = :mission_id AND run_status = 'RUNNING'"
+                ),
+                {"mission_id": mission_id},
+            ).scalar_one()
+        return int(count) > 0
+
+    def get_mission_result(self, mission: MissionRead) -> MissionResultResponse:
+        with self.engine.connect() as connection:
+            row = connection.execute(
+                text(
+                    """
+                    SELECT agent_run_id, run_status, model_provider, model_name,
+                           COALESCE(model_call_count, 0) AS model_call_count,
+                           COALESCE(input_tokens, 0) AS input_tokens,
+                           COALESCE(output_tokens, 0) AS output_tokens,
+                           COALESCE(model_latency_ms, 0) AS model_latency_ms,
+                           estimated_cost, error_message, output_payload,
+                           started_at, completed_at
+                    FROM agent_runs
+                    WHERE mission_id = :mission_id
+                    ORDER BY agent_run_id DESC
+                    LIMIT 1
+                    """
+                ),
+                {"mission_id": mission.mission_id},
+            ).mappings().one_or_none()
+        if row is None:
+            return MissionResultResponse(mission=mission, latest_run=None)
+        output = row["output_payload"]
+        if isinstance(output, str):
+            output = json.loads(output)
+        return MissionResultResponse(
+            mission=mission,
+            latest_run=AgentRunView(
+                agent_run_id=row["agent_run_id"],
+                run_status=row["run_status"],
+                provider_name=row["model_provider"],
+                model_name=row["model_name"],
+                model_call_count=row["model_call_count"],
+                input_tokens=row["input_tokens"],
+                output_tokens=row["output_tokens"],
+                model_latency_ms=row["model_latency_ms"],
+                estimated_cost=row["estimated_cost"],
+                error_message=row["error_message"],
+                started_at=row["started_at"],
+                completed_at=row["completed_at"],
+                result=output,
+            ),
+        )
+
+    def get_mission_evidence(
+        self, mission: MissionRead, limit: int
+    ) -> MissionEvidenceResponse:
+        with self.engine.connect() as connection:
+            rows = connection.execute(
+                text(
+                    """
+                    SELECT e.evidence_no, e.evidence_type, i.tool_name,
+                           e.source_system, e.source_reference, e.observed_at,
+                           e.confidence, e.evidence_payload, e.evidence_hash
+                    FROM tool_evidence e
+                    JOIN tool_invocations i
+                      ON i.tool_invocation_id = e.tool_invocation_id
+                    WHERE i.mission_id = :mission_id
+                    ORDER BY e.tool_evidence_id
+                    LIMIT :limit
+                    """
+                ),
+                {"mission_id": mission.mission_id, "limit": limit},
+            ).mappings().all()
+        items = []
+        for row in rows:
+            payload = row["evidence_payload"]
+            if isinstance(payload, str):
+                payload = json.loads(payload)
+            items.append(EvidenceView(**{**dict(row), "evidence_payload": payload}))
+        return MissionEvidenceResponse(mission_no=mission.mission_no, items=items)
+
+    def get_mission_timeline(self, mission: MissionRead) -> MissionTimelineResponse:
+        events = [
+            TimelineEvent(
+                event_id=f"mission:{mission.mission_id}",
+                event_type="MISSION_CREATED",
+                title="创建经营任务",
+                status=mission.mission_status.value,
+                occurred_at=mission.created_at,
+                details={"source_type": mission.source_type.value},
+            )
+        ]
+        with self.engine.connect() as connection:
+            runs = connection.execute(
+                text(
+                    """
+                    SELECT agent_run_id, run_status, model_provider, model_name,
+                           model_call_count, input_tokens, output_tokens,
+                           model_latency_ms, error_message, started_at, completed_at
+                    FROM agent_runs WHERE mission_id = :mission_id
+                    """
+                ),
+                {"mission_id": mission.mission_id},
+            ).mappings().all()
+            plans = connection.execute(
+                text(
+                    """
+                    SELECT plan_id, plan_version, plan_status, plan_summary,
+                           change_reason, created_at
+                    FROM mission_plans WHERE mission_id = :mission_id
+                    """
+                ),
+                {"mission_id": mission.mission_id},
+            ).mappings().all()
+            steps = connection.execute(
+                text(
+                    """
+                    SELECT s.plan_step_id, p.plan_version, s.step_key, s.step_type,
+                           s.title, s.tool_name, s.step_status, s.created_at
+                    FROM mission_plan_steps s
+                    JOIN mission_plans p ON p.plan_id = s.plan_id
+                    WHERE p.mission_id = :mission_id
+                    """
+                ),
+                {"mission_id": mission.mission_id},
+            ).mappings().all()
+            tools = connection.execute(
+                text(
+                    """
+                    SELECT tool_invocation_id, invocation_no, tool_name,
+                           invocation_status, duration_ms, error_code,
+                           error_message, started_at, completed_at
+                    FROM tool_invocations WHERE mission_id = :mission_id
+                    """
+                ),
+                {"mission_id": mission.mission_id},
+            ).mappings().all()
+            decisions = connection.execute(
+                text(
+                    """
+                    SELECT policy_decision_id, action_type, risk_level, decision,
+                           risk_score, decision_reason, created_at
+                    FROM policy_decisions WHERE mission_id = :mission_id
+                    """
+                ),
+                {"mission_id": mission.mission_id},
+            ).mappings().all()
+            artifacts = connection.execute(
+                text(
+                    """
+                    SELECT artifact_id, artifact_type, title, created_at
+                    FROM mission_artifacts WHERE mission_id = :mission_id
+                    """
+                ),
+                {"mission_id": mission.mission_id},
+            ).mappings().all()
+
+        for row in runs:
+            events.append(
+                TimelineEvent(
+                    event_id=f"run:{row['agent_run_id']}",
+                    event_type="AGENT_RUN",
+                    title=f"Agent调查 · {row['model_provider']}",
+                    status=row["run_status"],
+                    occurred_at=row["started_at"],
+                    details={
+                        "model_name": row["model_name"],
+                        "model_call_count": row["model_call_count"] or 0,
+                        "input_tokens": row["input_tokens"] or 0,
+                        "output_tokens": row["output_tokens"] or 0,
+                        "model_latency_ms": row["model_latency_ms"] or 0,
+                        "error_message": row["error_message"],
+                        "completed_at": row["completed_at"],
+                    },
+                )
+            )
+        for row in plans:
+            events.append(
+                TimelineEvent(
+                    event_id=f"plan:{row['plan_id']}",
+                    event_type="PLAN_CREATED",
+                    title=f"生成调查计划 v{row['plan_version']}",
+                    status=row["plan_status"],
+                    occurred_at=row["created_at"],
+                    details={
+                        "summary": row["plan_summary"],
+                        "change_reason": row["change_reason"],
+                    },
+                )
+            )
+        for row in steps:
+            events.append(
+                TimelineEvent(
+                    event_id=f"step:{row['plan_step_id']}",
+                    event_type="PLAN_STEP",
+                    title=row["title"],
+                    status=row["step_status"],
+                    occurred_at=row["created_at"],
+                    details={
+                        "plan_version": row["plan_version"],
+                        "step_key": row["step_key"],
+                        "step_type": row["step_type"],
+                        "tool_name": row["tool_name"],
+                    },
+                )
+            )
+        for row in tools:
+            events.append(
+                TimelineEvent(
+                    event_id=f"tool:{row['tool_invocation_id']}",
+                    event_type="TOOL_INVOCATION",
+                    title=f"调用工具 · {row['tool_name']}",
+                    status=row["invocation_status"],
+                    occurred_at=row["started_at"],
+                    details={
+                        "invocation_no": row["invocation_no"],
+                        "duration_ms": row["duration_ms"],
+                        "error_code": row["error_code"],
+                        "error_message": row["error_message"],
+                        "completed_at": row["completed_at"],
+                    },
+                )
+            )
+        for row in decisions:
+            events.append(
+                TimelineEvent(
+                    event_id=f"policy:{row['policy_decision_id']}",
+                    event_type="POLICY_DECISION",
+                    title=f"风险审查 · {row['action_type']}",
+                    status=row["decision"],
+                    occurred_at=row["created_at"],
+                    details={
+                        "risk_level": row["risk_level"],
+                        "risk_score": row["risk_score"],
+                        "decision_reason": row["decision_reason"],
+                    },
+                )
+            )
+        for row in artifacts:
+            events.append(
+                TimelineEvent(
+                    event_id=f"artifact:{row['artifact_id']}",
+                    event_type="ARTIFACT_CREATED",
+                    title=row["title"],
+                    status=row["artifact_type"],
+                    occurred_at=row["created_at"],
+                )
+            )
+        events.sort(key=lambda item: (item.occurred_at, item.event_id))
+        return MissionTimelineResponse(mission_no=mission.mission_no, events=events)

@@ -33,6 +33,20 @@ class ConversationSession(BaseModel):
     messages: list[ConversationMessage] = Field(default_factory=list)
 
 
+class ConversationSessionSummary(BaseModel):
+    session_id: str
+    title: str
+    status: str
+    turn_count: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class ConversationListResponse(BaseModel):
+    items: list[ConversationSessionSummary]
+    next_cursor: int | None = None
+
+
 class AssistantAskResponse(BaseModel):
     session_id: str
     turn_no: int

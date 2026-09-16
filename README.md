@@ -39,7 +39,16 @@ python3.12 -m venv .venv
 
 `.env.example` 默认使用不调用外部模型的 `fixture` Provider，足够完成前端开发和接口联调。需要验证真实大模型时，每位开发者在自己的 `.env` 中配置自己的DeepSeek密钥，不得通过Git、聊天或日志共享密钥。
 
-更详细的本机MySQL方式、前端代理、常用接口和故障排查见 [`v1/README.md`](v1/README.md)。
+更详细的本机MySQL方式、前端代理和故障排查见 [`v1/README.md`](v1/README.md)。全部32个业务/健康接口的用途、参数、是否调用模型、异步轮询方式、分页和统一错误格式见 [`v1/README.md` 第11节](v1/README.md#11-前端api说明)。
+
+前端推荐调用链是：
+
+1. 首页请求 `GET /api/v1/dashboard/summary`；
+2. 用户提问时请求 `POST /api/v1/assistant/ask-async`；
+3. 使用响应中的 `status_url` 轮询任务状态；
+4. 任务进入终态后请求 `result_url`，需要过程展示时请求 `timeline_url`，需要原始数据依据时请求 `/api/v1/missions/{mission_no}/evidence`。
+
+Swagger页面用于人工调试，`/openapi.json` 是前端生成类型和客户端的机器可读契约。不要从Swagger网页抓取字段，也不要让浏览器直接编排底层工具调用。
 
 ## 设计目标
 

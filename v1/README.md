@@ -308,3 +308,136 @@ docker compose up -d mysql
 - 数据库结构和模拟数据变更必须新增迁移或更新初始化SQL，不能上传物理数据库文件；
 - 提交前至少运行 `./.venv/bin/pytest backend -q`；
 - 修改API响应模型后同步检查 `/openapi.json` 和前端类型。
+
+## 11. 前端API说明
+
+所有业务接口以 `/api/v1` 开头。Swagger和OpenAPI分别位于 `/docs`、`/openapi.json`。前端应优先使用异步接口提交长任务，并通过任务状态、结果和时间线接口轮询；同步接口主要用于命令行调试和兼容现有调用方。
+
+### 11.1 系统与首页
+
+| 方法与路径 | 作用 | 是否调用模型 |
+| --- | --- | --- |
+| `GET /health` | 检查FastAPI和MySQL是否可用；部署健康检查使用 | 否 |
+| `GET /api/v1/meta/capabilities` | 返回API版本、当前Provider模式、模型名和11个受控工具说明 | 否 |
+| `GET /api/v1/dashboard/summary` | 返回任务状态数量、活动会话、开放异常、最近任务、巡查配置和模型用量，供首页一次加载 | 否 |
+| `GET /api/v1/metrics/model-usage?limit=20` | 返回累计模型调用、Token、耗时、可选成本和最近运行 | 否 |
+
+`meta/capabilities.agent_mode` 为 `FIXTURE` 时表示本地固定测试Provider，不代表真实大模型能力；为 `LLM` 时才是外部模型运行。
+
+### 11.2 任务中心
+
+| 方法与路径 | 作用 | 主要参数或返回内容 |
+| --- | --- | --- |
+| `POST /api/v1/missions` | 创建一个结构化经营任务，不自动调查 | 请求包含任务原文、目标、约束、成功标准和优先级 |
+| `GET /api/v1/missions` | 分页查询任务列表 | 可选 `mission_status`、`source_type`、`limit`、`cursor` |
+| `GET /api/v1/missions/{mission_no}` | 轮询单个任务的当前状态 | 返回 `PLANNING`、`INVESTIGATING`、`ACTION_PENDING`、`FAILED` 等状态 |
+| `GET /api/v1/missions/{mission_no}/result` | 读取最新Agent运行和完整交付结果 | 返回回答、观察、证据校验、方案、风险、Token、耗时和错误 |
+| `GET /api/v1/missions/{mission_no}/timeline` | 读取任务可视化时间线 | 返回计划版本、步骤、工具调用、风险审查和交付物事件 |
+| `GET /api/v1/missions/{mission_no}/evidence?limit=100` | 读取任务的数据库证据明细 | 返回来源、业务引用、观测时间、置信度、载荷和哈希 |
+| `POST /api/v1/missions/{mission_no}/run-investigation` | 同步运行调查并等待完整结果 | 会调用当前Provider；适合调试，不推荐浏览器长任务 |
+| `POST /api/v1/missions/{mission_no}/run-investigation-async` | 后台运行调查并立即返回轮询地址 | 返回HTTP 202；相同任务已有运行时返回409 |
+
+任务列表使用基于 `mission_id` 的游标分页。请求下一页时，把上一页的 `next_cursor` 原样作为 `cursor` 传回；不要自行计算页码。
+
+### 11.3 经营问答与会话
+
+| 方法与路径 | 作用 | 是否等待模型 |
+| --- | --- | --- |
+| `POST /api/v1/assistant/ask` | 同步经营问答，返回完整回答、方案和风险 | 是 |
+| `POST /api/v1/assistant/ask-async` | 推荐给前端的异步经营问答，立即返回任务号和轮询地址 | 否，后台继续运行 |
+| `GET /api/v1/assistant/sessions` | 分页读取会话列表 | 否 |
+| `GET /api/v1/assistant/sessions/{session_id}` | 读取一个会话最近20条消息及关联任务、证据编号 | 否 |
+| `POST /api/v1/assistant/operating-scan` | 用户主动要求一次跨领域经营体检，并同步等待完整结果 | 是 |
+
+首次问答不传 `session_id`；后续问题复用返回的 `session_id`。历史消息只用于理解“这个订单”“刚才的客户”等指代，当前经营事实仍会重新查询数据库。
+
+推荐的异步请求：
+
+```http
+POST /api/v1/assistant/ask-async
+Content-Type: application/json
+
+{
+  "question": "最近公司有哪些需要优先处理的经营问题？",
+  "session_id": null
+}
+```
+
+接口返回HTTP 202：
+
+```json
+{
+  "session_id": "CONV-...",
+  "turn_no": 1,
+  "mission_no": "MSN-...",
+  "mission_status": "PLANNING",
+  "status_url": "/api/v1/missions/MSN-...",
+  "result_url": "/api/v1/missions/MSN-.../result",
+  "timeline_url": "/api/v1/missions/MSN-.../timeline"
+}
+```
+
+前端每2至3秒请求 `status_url`。`PLANNING`、`INVESTIGATING`、`EXECUTING`、`VERIFYING` 视为运行中状态；`ACTION_PENDING`、`COMPLETED`、`PARTIAL`、`FAILED`、`CANCELLED` 视为终态。进入终态后停止轮询并请求 `result_url`；调查过程中可请求 `timeline_url` 更新步骤展示。当前只读调查通常以 `ACTION_PENDING` 结束，表示方案已生成、等待后续审批或人工处理，不表示接口失败。不要通过刷新页面重新提交同一问题。
+
+会话列表与任务列表都使用游标分页。请求 `GET /api/v1/assistant/sessions?limit=20` 后，把响应中的 `next_cursor` 原样传给下一次请求；`next_cursor=null` 表示没有下一页。
+
+### 11.4 自动巡查
+
+| 方法与路径 | 作用 | 是否调用模型 |
+| --- | --- | --- |
+| `GET /api/v1/monitoring/operating-scan` | 读取巡查开关、间隔、回看范围、最近状态和异常指纹 | 否 |
+| `PUT /api/v1/monitoring/operating-scan` | 更新是否启用、巡查间隔和回看天数 | 否 |
+| `POST /api/v1/monitoring/operating-scan/run-now` | 手动执行一次“SQL预扫描→异常变化判断→Agent调查” | 仅新异常或异常变化时调用 |
+| `GET /api/v1/monitoring/operating-scan/runs?limit=20` | 读取巡查运行历史 | 否 |
+
+`SKIPPED_NO_ANOMALIES` 表示SQL未发现异常；`SKIPPED_UNCHANGED` 表示异常集合与上次相同，因此没有重复调用模型；`SUCCEEDED` 且 `agent_triggered=true` 表示已启动Agent调查。
+
+### 11.5 受控数据库工具
+
+这些接口主要用于调试、验收和证据详情页。正常问答由Agent自主选择工具，前端不应替Agent编排调用顺序。调用前必须先创建任务，并把 `mission_no` 放入路径。
+
+| POST路径后缀 | 工具作用 |
+| --- | --- |
+| `/tools/order-fulfillment-risk` | 查询订单未交数量、可用库存和履约缺口 |
+| `/tools/inventory-availability` | 查询在库、预留、可用、安全库存和临期数量 |
+| `/tools/expiring-inventory` | 查询指定天数内临期的库存批次 |
+| `/tools/production-requirements` | 按BOM计算生产需求、损耗和物料缺口 |
+| `/tools/purchase-arrival-risk` | 判断采购预计到货是否满足业务要求日期 |
+| `/tools/customer-credit-exposure` | 查询信用额度、应收、逾期和超限金额 |
+| `/tools/quality-batch-risk` | 汇总批次投诉、受影响客户和库存风险 |
+| `/tools/quality-batch-impact` | 追溯投诉客户、发货、库存批次和仓库明细 |
+| `/tools/operating-scan` | 确定性扫描订单、库存、供应链、物流、销售、财务和质量异常 |
+| `/tools/sales-trend` | 比较当前周期与上一周期的销售和发货指标 |
+| `/tools/logistics-delay-risk` | 查询未交订单、发运状态和逾期天数 |
+
+完整路径格式为 `/api/v1/missions/{mission_no}/tools/<后缀>`。每个工具的精确请求模型和响应字段以 `/openapi.json` 为准。
+
+工具接口不会调用大模型，只执行预先定义的只读SQL并把查询结果写入证据链。它们需要一个已存在的任务号；任务不存在时返回404，请求字段错误时返回422。产品前端通常只展示工具调用和证据结果，不应由页面自行决定调用哪个工具。
+
+### 11.6 统一错误响应
+
+API错误统一返回：
+
+```json
+{
+  "error_code": "VALIDATION_ERROR",
+  "message": "Request validation failed",
+  "retryable": false,
+  "mission_no": null,
+  "details": []
+}
+```
+
+- `NOT_FOUND`：资源不存在，不应自动重试；
+- `CONFLICT`：任务已经运行等状态冲突；
+- `INVALID_REQUEST` / `VALIDATION_ERROR`：请求参数错误；
+- `SERVICE_UNAVAILABLE`：调度器或依赖不可用，可以延迟重试；
+- 业务任务失败不一定表现为HTTP错误，应同时读取任务状态和 `result.latest_run.error_message`。
+
+### 11.7 前端实现边界
+
+- 普通页面只调用Dashboard、任务、会话、异步问答、结果、时间线、证据和巡查接口；
+- `/tools/*` 与同步调查接口主要供Swagger验收和后端调试；
+- 浏览器开发环境可使用Vite代理，或将实际前端Origin加入 `.env` 的 `CORS_ALLOWED_ORIGINS` 后重启后端；
+- 所有日期时间均为ISO 8601字符串，金额和置信度等Decimal字段在JSON中可能表现为字符串，前端不要用二进制浮点直接计算财务金额；
+- 后端目前没有用户登录与权限接口，前端不得把“未登录”误写成“已授权”；身份和角色权限属于下一阶段能力。

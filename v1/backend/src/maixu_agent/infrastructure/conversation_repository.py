@@ -6,8 +6,10 @@ from uuid import uuid4
 from sqlalchemy import Engine, text
 
 from maixu_agent.domain.conversations import (
+    ConversationListResponse,
     ConversationMessage,
     ConversationSession,
+    ConversationSessionSummary,
 )
 
 
@@ -93,6 +95,37 @@ class ConversationRepository:
             updated_at=row["updated_at"],
             messages=messages,
         )
+
+    def list_sessions(
+        self, limit: int, cursor: int | None
+    ) -> ConversationListResponse:
+        with self.engine.connect() as connection:
+            rows = connection.execute(
+                text(
+                    """
+                    SELECT conversation_session_id, session_no, title,
+                           session_status, turn_count, created_at, updated_at
+                    FROM conversation_sessions
+                    WHERE (:cursor IS NULL OR conversation_session_id < :cursor)
+                    ORDER BY conversation_session_id DESC
+                    LIMIT :limit
+                    """
+                ),
+                {"cursor": cursor, "limit": limit},
+            ).mappings().all()
+        items = [
+            ConversationSessionSummary(
+                session_id=row["session_no"],
+                title=row["title"],
+                status=row["session_status"],
+                turn_count=row["turn_count"],
+                created_at=row["created_at"],
+                updated_at=row["updated_at"],
+            )
+            for row in rows
+        ]
+        next_cursor = int(rows[-1]["conversation_session_id"]) if len(rows) == limit else None
+        return ConversationListResponse(items=items, next_cursor=next_cursor)
 
     def start_turn(self, session_no: str, question: str) -> int:
         with self.engine.begin() as connection:

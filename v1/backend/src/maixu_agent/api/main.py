@@ -1,6 +1,9 @@
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, status
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from maixu_agent.agent.providers import build_model_provider
@@ -36,11 +39,29 @@ from maixu_agent.domain.business_tools import (
     SalesTrendInput,
     SalesTrendResult,
 )
-from maixu_agent.domain.missions import MissionCreate, MissionRead
+from maixu_agent.domain.missions import (
+    MissionCreate,
+    MissionRead,
+    MissionSource,
+    MissionStatus,
+)
 from maixu_agent.domain.conversations import (
     AssistantAskRequest,
     AssistantAskResponse,
+    ConversationListResponse,
     ConversationSession,
+)
+from maixu_agent.domain.frontend import (
+    ApiErrorResponse,
+    AsyncAssistantAccepted,
+    AsyncMissionAccepted,
+    DashboardSummary,
+    MissionEvidenceResponse,
+    MissionListResponse,
+    MissionResultResponse,
+    MissionTimelineResponse,
+    SystemCapabilities,
+    ToolCapability,
 )
 from maixu_agent.domain.tools import OrderRiskInput, OrderRiskResult
 from maixu_agent.infrastructure.database import get_engine
@@ -49,6 +70,7 @@ from maixu_agent.infrastructure.conversation_repository import ConversationRepos
 from maixu_agent.infrastructure.mission_repository import MissionRepository
 from maixu_agent.infrastructure.monitoring_repository import MonitoringRepository
 from maixu_agent.monitoring import MonitoringScheduler, anomaly_fingerprint
+from maixu_agent.tools.catalog import TOOL_CONTRACTS
 from maixu_agent.tools.business_queries import BusinessQueryTools
 from maixu_agent.tools.order_risk import OrderFulfillmentRiskTool
 from maixu_agent.tools.registry import ProductionToolRegistry
@@ -113,7 +135,46 @@ async def lifespan(_: FastAPI):
         monitoring_scheduler = None
 
 
-app = FastAPI(title=settings.app_name, version="0.2.0", lifespan=lifespan)
+app = FastAPI(title=settings.app_name, version="0.3.0", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.exception_handler(HTTPException)
+async def http_exception_handler(_: Request, exc: HTTPException) -> JSONResponse:
+    detail = exc.detail
+    message = detail if isinstance(detail, str) else "Request failed"
+    error_code = {
+        404: "NOT_FOUND",
+        409: "CONFLICT",
+        422: "INVALID_REQUEST",
+        503: "SERVICE_UNAVAILABLE",
+    }.get(exc.status_code, "HTTP_ERROR")
+    payload = ApiErrorResponse(
+        error_code=error_code,
+        message=message,
+        retryable=exc.status_code >= 500,
+        details=None if isinstance(detail, str) else detail,
+    )
+    return JSONResponse(status_code=exc.status_code, content=payload.model_dump(mode="json"))
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(
+    _: Request, exc: RequestValidationError
+) -> JSONResponse:
+    payload = ApiErrorResponse(
+        error_code="VALIDATION_ERROR",
+        message="Request validation failed",
+        retryable=False,
+        details=exc.errors(),
+    )
+    return JSONResponse(status_code=422, content=payload.model_dump(mode="json"))
 
 
 def get_mission_or_404(mission_no: str) -> MissionRead:
@@ -166,11 +227,143 @@ def answer_context_text(result: AgentInvestigationResult) -> str:
     return "\n".join(lines)[:12000]
 
 
+def prepare_assistant_turn(
+    payload: AssistantAskRequest,
+) -> tuple[ConversationSession, int, MissionRead]:
+    conversation_repository = ConversationRepository(get_engine())
+    if payload.session_id:
+        session = conversation_repository.get(payload.session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="Conversation session not found")
+    else:
+        session = conversation_repository.create(payload.question[:255])
+    turn_no = conversation_repository.start_turn(session.session_id, payload.question)
+    mission = MissionRepository(get_engine()).create(
+        MissionCreate(
+            source_type="USER",
+            source_text=conversation_context(session, payload.question),
+            title=(payload.question[:80] if len(payload.question) >= 3 else "经营问答"),
+            objective={"goal": payload.question, "conversation": session.session_id},
+            constraints=[
+                {
+                    "key": "data_grounding",
+                    "description": "所有当前经营事实必须由本次数据库工具证据支持",
+                    "constraint_type": "EVIDENCE",
+                    "value": "REQUIRED",
+                },
+                {
+                    "key": "conversation_context_only",
+                    "description": "历史对话只用于理解指代，不能替代当前数据查询",
+                    "constraint_type": "MEMORY",
+                    "value": "REFERENCE_ONLY",
+                },
+                {
+                    "key": "read_only",
+                    "description": "问答过程只读，不执行任何业务写操作",
+                    "constraint_type": "PERMISSION",
+                    "value": "READ_ONLY",
+                },
+            ],
+            success_criteria=[
+                {
+                    "key": "evidence_coverage",
+                    "description": "回答中的当前经营事实均有数据库证据",
+                    "metric": "evidence_coverage",
+                    "operator": "EQ",
+                    "target": 1,
+                }
+            ],
+            priority="MEDIUM",
+        )
+    )
+    return session, turn_no, mission
+
+
+def finish_conversation_turn(
+    session_id: str,
+    turn_no: int,
+    mission: MissionRead,
+    result: AgentInvestigationResult,
+) -> None:
+    evidence_refs = sorted(
+        {
+            evidence_no
+            for finding in result.answer.findings
+            for evidence_no in finding.evidence_numbers
+        }
+    )
+    ConversationRepository(get_engine()).finish_turn(
+        session_id,
+        turn_no,
+        answer_context_text(result),
+        mission.mission_id,
+        evidence_refs,
+    )
+
+
+def investigate_in_background(mission: MissionRead) -> None:
+    try:
+        investigate_mission(mission)
+    except Exception as exc:
+        MissionRepository(get_engine()).mark_failed(mission.mission_id, exc)
+
+
+def investigate_conversation_in_background(
+    session_id: str, turn_no: int, mission: MissionRead
+) -> None:
+    try:
+        result = investigate_mission(mission)
+        finish_conversation_turn(session_id, turn_no, mission, result)
+    except Exception as exc:
+        MissionRepository(get_engine()).mark_failed(mission.mission_id, exc)
+
+
+def async_mission_response(mission: MissionRead) -> AsyncMissionAccepted:
+    base = f"/api/v1/missions/{mission.mission_no}"
+    return AsyncMissionAccepted(
+        mission_no=mission.mission_no,
+        mission_status=mission.mission_status.value,
+        status_url=base,
+        result_url=f"{base}/result",
+        timeline_url=f"{base}/timeline",
+    )
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     with get_engine().connect() as connection:
         connection.execute(text("SELECT 1"))
     return {"status": "ok", "database": "connected"}
+
+
+@app.get("/api/v1/meta/capabilities", response_model=SystemCapabilities)
+def get_system_capabilities() -> SystemCapabilities:
+    return SystemCapabilities(
+        api_version=app.version,
+        agent_mode="FIXTURE" if settings.agent_provider == "fixture" else "LLM",
+        provider_name=settings.agent_provider,
+        model_name=settings.llm_model
+        if settings.agent_provider != "fixture"
+        else "fixture-order-investigation-v1",
+        tools=[
+            ToolCapability(
+                name=name,
+                purpose=contract["purpose"],
+                input_schema=contract["input"],
+            )
+            for name, contract in TOOL_CONTRACTS.items()
+        ],
+    )
+
+
+@app.get("/api/v1/dashboard/summary", response_model=DashboardSummary)
+def get_dashboard_summary() -> DashboardSummary:
+    data = MissionRepository(get_engine()).get_dashboard_data()
+    return DashboardSummary(
+        **data,
+        monitoring=MonitoringRepository(get_engine()).get(),
+        model_usage=AgentRepository(get_engine()).get_model_usage_summary(5),
+    )
 
 
 @app.get("/api/v1/metrics/model-usage", response_model=ModelUsageSummary)
@@ -226,9 +419,59 @@ def create_mission(payload: MissionCreate) -> MissionRead:
     return MissionRepository(get_engine()).create(payload)
 
 
+@app.get("/api/v1/missions", response_model=MissionListResponse)
+def list_missions(
+    mission_status: MissionStatus | None = None,
+    source_type: MissionSource | None = None,
+    limit: int = 20,
+    cursor: int | None = None,
+) -> MissionListResponse:
+    if not 1 <= limit <= 100:
+        raise HTTPException(status_code=422, detail="limit must be between 1 and 100")
+    if cursor is not None and cursor < 1:
+        raise HTTPException(status_code=422, detail="cursor must be a positive integer")
+    return MissionRepository(get_engine()).list_missions(
+        mission_status=mission_status,
+        source_type=source_type,
+        limit=limit,
+        cursor=cursor,
+    )
+
+
 @app.get("/api/v1/missions/{mission_no}", response_model=MissionRead)
 def get_mission(mission_no: str) -> MissionRead:
     return get_mission_or_404(mission_no)
+
+
+@app.get(
+    "/api/v1/missions/{mission_no}/result",
+    response_model=MissionResultResponse,
+)
+def get_mission_result(mission_no: str) -> MissionResultResponse:
+    mission = get_mission_or_404(mission_no)
+    return AgentRepository(get_engine()).get_mission_result(mission)
+
+
+@app.get(
+    "/api/v1/missions/{mission_no}/timeline",
+    response_model=MissionTimelineResponse,
+)
+def get_mission_timeline(mission_no: str) -> MissionTimelineResponse:
+    mission = get_mission_or_404(mission_no)
+    return AgentRepository(get_engine()).get_mission_timeline(mission)
+
+
+@app.get(
+    "/api/v1/missions/{mission_no}/evidence",
+    response_model=MissionEvidenceResponse,
+)
+def get_mission_evidence(
+    mission_no: str, limit: int = 100
+) -> MissionEvidenceResponse:
+    if not 1 <= limit <= 500:
+        raise HTTPException(status_code=422, detail="limit must be between 1 and 500")
+    mission = get_mission_or_404(mission_no)
+    return AgentRepository(get_engine()).get_mission_evidence(mission, limit)
 
 
 @app.post(
@@ -446,72 +689,12 @@ def create_operating_scan_mission(payload: OperatingScanInput) -> MissionRead:
     response_model=AssistantAskResponse,
 )
 def ask_operations_assistant(payload: AssistantAskRequest) -> AssistantAskResponse:
-    conversation_repository = ConversationRepository(get_engine())
-    if payload.session_id:
-        session = conversation_repository.get(payload.session_id)
-        if session is None:
-            raise HTTPException(status_code=404, detail="Conversation session not found")
-    else:
-        session = conversation_repository.create(payload.question[:255])
-
-    turn_no = conversation_repository.start_turn(session.session_id, payload.question)
-    mission = MissionRepository(get_engine()).create(
-        MissionCreate(
-            source_type="USER",
-            source_text=conversation_context(session, payload.question),
-            title=(payload.question[:80] if len(payload.question) >= 3 else "经营问答"),
-            objective={"goal": payload.question, "conversation": session.session_id},
-            constraints=[
-                {
-                    "key": "data_grounding",
-                    "description": "所有当前经营事实必须由本次数据库工具证据支持",
-                    "constraint_type": "EVIDENCE",
-                    "value": "REQUIRED",
-                },
-                {
-                    "key": "conversation_context_only",
-                    "description": "历史对话只用于理解指代，不能替代当前数据查询",
-                    "constraint_type": "MEMORY",
-                    "value": "REFERENCE_ONLY",
-                },
-                {
-                    "key": "read_only",
-                    "description": "问答过程只读，不执行任何业务写操作",
-                    "constraint_type": "PERMISSION",
-                    "value": "READ_ONLY",
-                },
-            ],
-            success_criteria=[
-                {
-                    "key": "evidence_coverage",
-                    "description": "回答中的当前经营事实均有数据库证据",
-                    "metric": "evidence_coverage",
-                    "operator": "EQ",
-                    "target": 1,
-                }
-            ],
-            priority="MEDIUM",
-        )
-    )
+    session, turn_no, mission = prepare_assistant_turn(payload)
     try:
         result = investigate_mission(mission)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    evidence_refs = sorted(
-        {
-            evidence_no
-            for finding in result.answer.findings
-            for evidence_no in finding.evidence_numbers
-        }
-    )
-    conversation_repository.finish_turn(
-        session.session_id,
-        turn_no,
-        answer_context_text(result),
-        mission.mission_id,
-        evidence_refs,
-    )
+    finish_conversation_turn(session.session_id, turn_no, mission, result)
     return AssistantAskResponse(
         session_id=session.session_id,
         turn_no=turn_no,
@@ -524,6 +707,43 @@ def ask_operations_assistant(payload: AssistantAskRequest) -> AssistantAskRespon
         solution_portfolio=result.solution_portfolio,
         risk_assessments=result.risk_assessments,
     )
+
+
+@app.post(
+    "/api/v1/assistant/ask-async",
+    response_model=AsyncAssistantAccepted,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def ask_operations_assistant_async(
+    payload: AssistantAskRequest, background_tasks: BackgroundTasks
+) -> AsyncAssistantAccepted:
+    session, turn_no, mission = prepare_assistant_turn(payload)
+    background_tasks.add_task(
+        investigate_conversation_in_background,
+        session.session_id,
+        turn_no,
+        mission,
+    )
+    accepted = async_mission_response(mission)
+    return AsyncAssistantAccepted(
+        **accepted.model_dump(),
+        session_id=session.session_id,
+        turn_no=turn_no,
+    )
+
+
+@app.get(
+    "/api/v1/assistant/sessions",
+    response_model=ConversationListResponse,
+)
+def list_conversation_sessions(
+    limit: int = 20, cursor: int | None = None
+) -> ConversationListResponse:
+    if not 1 <= limit <= 100:
+        raise HTTPException(status_code=422, detail="limit must be between 1 and 100")
+    if cursor is not None and cursor < 1:
+        raise HTTPException(status_code=422, detail="cursor must be a positive integer")
+    return ConversationRepository(get_engine()).list_sessions(limit, cursor)
 
 
 @app.get(
@@ -547,3 +767,22 @@ def run_agent_investigation(mission_no: str) -> AgentInvestigationResult:
         return investigate_mission(mission)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/v1/missions/{mission_no}/run-investigation-async",
+    response_model=AsyncMissionAccepted,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def run_agent_investigation_async(
+    mission_no: str, background_tasks: BackgroundTasks
+) -> AsyncMissionAccepted:
+    mission = get_mission_or_404(mission_no)
+    repository = AgentRepository(get_engine())
+    if repository.has_running_run(mission.mission_id):
+        raise HTTPException(
+            status_code=409,
+            detail="This mission already has a running investigation",
+        )
+    background_tasks.add_task(investigate_in_background, mission)
+    return async_mission_response(mission)

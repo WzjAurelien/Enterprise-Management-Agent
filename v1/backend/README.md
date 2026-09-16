@@ -19,21 +19,33 @@ cd v1
 The current backend provides:
 
 - `GET /health`;
+- `GET /api/v1/meta/capabilities`;
+- `GET /api/v1/dashboard/summary`;
+- `GET /api/v1/metrics/model-usage`;
 - `POST /api/v1/missions`;
+- `GET /api/v1/missions`;
 - `GET /api/v1/missions/{mission_no}`;
+- `GET /api/v1/missions/{mission_no}/result`;
+- `GET /api/v1/missions/{mission_no}/timeline`;
+- `GET /api/v1/missions/{mission_no}/evidence`;
 - `POST /api/v1/missions/{mission_no}/tools/order-fulfillment-risk`;
 - `POST /api/v1/missions/{mission_no}/run-investigation`;
+- `POST /api/v1/missions/{mission_no}/run-investigation-async`;
 - `POST /api/v1/missions/{mission_no}/tools/operating-scan`;
 - `POST /api/v1/missions/{mission_no}/tools/sales-trend`;
 - `POST /api/v1/missions/{mission_no}/tools/logistics-delay-risk`;
 - `POST /api/v1/missions/{mission_no}/tools/quality-batch-impact`;
 - `POST /api/v1/assistant/operating-scan`;
 - `POST /api/v1/assistant/ask`;
+- `POST /api/v1/assistant/ask-async`;
+- `GET /api/v1/assistant/sessions`;
 - `GET /api/v1/assistant/sessions/{session_id}`;
 - `GET|PUT /api/v1/monitoring/operating-scan`;
 - `POST /api/v1/monitoring/operating-scan/run-now`;
 - `GET /api/v1/monitoring/operating-scan/runs`;
 - `GET /api/v1/metrics/model-usage`.
+
+The frontend contract, purpose of every endpoint, polling flow, pagination, tool routes, and error format are documented in [`v1/README.md` section 11](../README.md#11-前端api说明). Browser clients should use `ask-async`, poll the returned mission URL, then load `result`, `timeline`, and `evidence`. Existing synchronous endpoints remain available for CLI compatibility.
 
 The controlled tool registry currently contains:
 

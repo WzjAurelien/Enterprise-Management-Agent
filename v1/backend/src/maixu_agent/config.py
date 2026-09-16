@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     monitor_scan_interval_minutes: int = 60
     monitor_scan_lookback_days: int = 1
     tool_max_retries: int = 1
+    cors_allowed_origins: str = (
+        "http://localhost:3000,http://127.0.0.1:3000,"
+        "http://localhost:5173,http://127.0.0.1:5173"
+    )
 
     model_config = SettingsConfigDict(
         env_file=ENV_FILE,
@@ -44,6 +48,14 @@ class Settings(BaseSettings):
             f"@{self.mysql_host}:{self.mysql_port}/{self.mysql_database}"
             "?charset=utf8mb4"
         )
+
+    @property
+    def cors_origins(self) -> list[str]:
+        return [
+            origin.strip()
+            for origin in self.cors_allowed_origins.split(",")
+            if origin.strip()
+        ]
 
 
 @lru_cache
