@@ -175,7 +175,6 @@ export default function MissionsPage() {
   return (
     <div className="mx-auto max-w-[100rem] px-6 py-10">
       <SectionHeading
-        eyebrow="Mission Center"
         title="任务中心"
         description="用户发起的经营调查与系统巡查任务分开管理。选择任务后可查看结论、方案、风险、时间线和证据。"
         action={

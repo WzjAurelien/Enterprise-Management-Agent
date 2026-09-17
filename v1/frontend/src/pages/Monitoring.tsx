@@ -83,7 +83,6 @@ export default function MonitoringPage() {
   return (
     <div className="mx-auto max-w-[100rem] space-y-6 px-6 py-10">
       <SectionHeading
-        eyebrow="Monitoring & Usage"
         title="自动巡查"
         description="每 60 分钟唤醒一次：先做确定性 SQL 扫描，异常指纹未变化时不调用模型。点开任一运行记录可以查看那次巡查的调查过程。"
         action={
