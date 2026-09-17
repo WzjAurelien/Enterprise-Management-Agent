@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api } from "@/api/client";
@@ -12,6 +12,7 @@ import {
   StatusChip,
   ToneChip,
 } from "@/components/ui/Card";
+import { MissionProcessDrawer } from "@/components/mission/MissionProcessDrawer";
 import {
   PRIORITY_META,
   formatDateTime,
@@ -44,6 +45,8 @@ const ORDER: Record<string, number> = {
 
 export default function HomePage() {
   const channel = useChannel();
+  // 待办列表点开的是"过程抽屉"而不是跳页面：客户在看板就能确认它是怎么查的
+  const [processMissionNo, setProcessMissionNo] = useState<string | null>(null);
 
   const dashboard = useAsyncData(() => api.dashboard(), [channel.channel]);
   const missions = useAsyncData(() => api.missions({ limit: 30 }), [channel.channel]);
@@ -143,7 +146,11 @@ export default function HomePage() {
           ) : (
             <ul className="space-y-2">
               {needsAction.map((mission) => (
-                <WorkItem key={mission.mission_no} mission={mission} />
+                <WorkItem
+                  key={mission.mission_no}
+                  mission={mission}
+                  onOpenProcess={setProcessMissionNo}
+                />
               ))}
             </ul>
           )}
@@ -168,7 +175,11 @@ export default function HomePage() {
           ) : (
             <ul className="space-y-2">
               {recent.slice(0, 5).map((mission) => (
-                <WorkItem key={mission.mission_no} mission={mission} />
+                <WorkItem
+                  key={mission.mission_no}
+                  mission={mission}
+                  onOpenProcess={setProcessMissionNo}
+                />
               ))}
             </ul>
           )}
@@ -198,6 +209,12 @@ export default function HomePage() {
           </div>
         </Panel>
       ) : null}
+
+      <MissionProcessDrawer
+        open={Boolean(processMissionNo)}
+        missionNo={processMissionNo}
+        onClose={() => setProcessMissionNo(null)}
+      />
     </div>
   );
 }
@@ -230,7 +247,13 @@ function KpiCard({
   );
 }
 
-function WorkItem({ mission }: { mission: MissionRead }) {
+function WorkItem({
+  mission,
+  onOpenProcess,
+}: {
+  mission: MissionRead;
+  onOpenProcess: (missionNo: string) => void;
+}) {
   const meta = statusMeta(mission.mission_status);
   const nextStep =
     mission.mission_status === "ACTION_PENDING"
@@ -244,10 +267,11 @@ function WorkItem({ mission }: { mission: MissionRead }) {
             : "查看结论与证据";
 
   return (
-    <li>
-      <Link
-        to={`/assistant?mission=${mission.mission_no}`}
-        className="flex items-start justify-between gap-4 rounded-xl border border-line bg-surface px-4 py-3.5 transition-colors duration-200 hover:border-line-strong hover:bg-surface-sunken"
+    <li className="group flex items-stretch gap-2">
+      <button
+        type="button"
+        onClick={() => onOpenProcess(mission.mission_no)}
+        className="flex min-w-0 flex-1 items-start justify-between gap-4 rounded-xl border border-line bg-surface px-4 py-3.5 text-left transition-colors duration-200 hover:border-line-strong hover:bg-surface-sunken"
       >
         <span className="min-w-0">
           <span className="block truncate text-sm text-ink">{mission.title || "未命名任务"}</span>
@@ -256,7 +280,7 @@ function WorkItem({ mission }: { mission: MissionRead }) {
             <span>·</span>
             <span>{relativeTime(mission.updated_at)}</span>
             <span>·</span>
-            <span className="text-accent">{nextStep}</span>
+            <span className="text-accent">查看过程</span>
           </span>
         </span>
         <span className="flex shrink-0 flex-col items-end gap-1.5">
@@ -268,6 +292,13 @@ function WorkItem({ mission }: { mission: MissionRead }) {
             />
           ) : null}
         </span>
+      </button>
+      <Link
+        to={`/assistant?mission=${mission.mission_no}`}
+        className="hidden shrink-0 items-center rounded-xl border border-line px-3 text-xs text-muted transition-colors hover:border-line-strong hover:text-ink sm:flex"
+        title={nextStep}
+      >
+        去助手
       </Link>
     </li>
   );

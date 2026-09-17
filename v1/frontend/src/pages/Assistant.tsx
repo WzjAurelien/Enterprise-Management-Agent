@@ -14,6 +14,7 @@ import { useMissionResume } from "@/hooks/useMissionResume";
 import { EASE, LiveDot } from "@/components/ui/Motion";
 import { EmptyState, LoadingRows, Panel, StatusChip, ToneChip } from "@/components/ui/Card";
 import { EvidenceDrawer } from "@/components/mission/EvidenceDrawer";
+import { MissionProcessDrawer } from "@/components/mission/MissionProcessDrawer";
 import { MissionInspector } from "@/components/mission/MissionInspector";
 import {
   DECISION_LABEL,
@@ -58,6 +59,8 @@ export default function AssistantPage() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  // 窄屏（<1280px）右侧过程面板会被隐藏，用抽屉保证任何宽度都能看到调查过程
+  const [processOpen, setProcessOpen] = useState(false);
   const [detailOpen, setDetailOpen] = useState(false);
   const [focusEvidence, setFocusEvidence] = useState<string | null>(null);
   const [inspectorTab, setInspectorTab] = useState<"plan" | "findings" | "solutions" | "risk" | "timeline">(
@@ -406,6 +409,16 @@ export default function AssistantPage() {
           ) : (
             <ToneChip label="数据已连接" tone="ok" />
           )}
+          {displayed ? (
+            <button
+              type="button"
+              onClick={() => setProcessOpen(true)}
+              className="btn-ghost px-3 py-1.5 text-xs xl:hidden"
+              title="窄屏下右侧过程面板会被隐藏，这里可以打开调查过程"
+            >
+              查看调查过程
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => {
@@ -568,6 +581,7 @@ export default function AssistantPage() {
                               setSession(null);
                               setResolvedMission(null);
                               setParams({ mission: item.mission_no }, { replace: true });
+                              setProcessOpen(true);
                             }}
                             className={`w-full rounded-xl border px-3 py-3 text-left transition-colors duration-200 ${
                               missionParam === item.mission_no
@@ -585,7 +599,7 @@ export default function AssistantPage() {
                               </span>
                             </span>
                             <span className="num mt-1.5 block text-2xs text-faint">
-                              {item.mission_no} · {relativeTime(item.created_at)}
+                              {item.mission_no} · {relativeTime(item.created_at)} · 查看过程
                             </span>
                           </button>
                         </li>
@@ -780,6 +794,12 @@ export default function AssistantPage() {
         tab={inspectorTab}
         onOpenEvidence={openEvidence}
         onClose={() => setDetailOpen(false)}
+      />
+
+      <MissionProcessDrawer
+        open={processOpen}
+        missionNo={missionParam ?? displayed?.missionNo ?? null}
+        onClose={() => setProcessOpen(false)}
       />
 
       <EvidenceDrawer
