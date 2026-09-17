@@ -4,33 +4,35 @@ export default {
   theme: {
     extend: {
       colors: {
-        ink: {
-          950: "#08090b",
-          900: "#0c0e12",
-          850: "#111419",
-          800: "#161a20",
-          700: "#1e242c",
-          600: "#2a323c",
-          500: "#3a444f",
-        },
-        mist: {
-          300: "#8f9aa6",
-          200: "#b6c0ca",
-          100: "#e4e9ee",
-          50: "#f6f8fa",
-        },
-        amber: {
-          glow: "#ffb340",
-          core: "#f59e0b",
-          deep: "#b26a05",
-        },
-        signal: {
-          ok: "#4ade80",
-          info: "#60a5fa",
-          warn: "#fbbf24",
-          risk: "#fb923c",
-          danger: "#f87171",
-        },
+        // 米白底：canvas 为页面底色，surface 为卡片底色（比底色更白，形成层次）
+        canvas: "#F7F5F1",
+        "canvas-alt": "#F1EFEB",
+        surface: "#FFFFFF",
+        "surface-sunken": "#FBFAF8",
+        // 文字：ink 为主，muted 为次要，faint 为标签与说明
+        ink: "#1C1A17",
+        "ink-soft": "#3A3631",
+        muted: "#6B6560",
+        faint: "#A8A29B",
+        // 分隔线：line 常规，line-strong 强调
+        line: "#E7E3DB",
+        "line-strong": "#D6D1C7",
+        // 唯一重色：降低饱和度的焙烤橙
+        accent: "#C2703A",
+        "accent-soft": "#F5EBE2",
+        "accent-line": "#E6CDB8",
+        "accent-deep": "#9C5729",
+        // 语义色：同样降饱和，避免刺眼
+        "signal-ok": "#3F7D57",
+        "signal-ok-soft": "#E8F1EB",
+        "signal-info": "#3E6B94",
+        "signal-info-soft": "#E9EFF5",
+        "signal-warn": "#A9791F",
+        "signal-warn-soft": "#F7F0E2",
+        "signal-risk": "#B4602F",
+        "signal-risk-soft": "#F8ECE3",
+        "signal-danger": "#A6413A",
+        "signal-danger-soft": "#F7E9E7",
       },
       fontFamily: {
         sans: [
@@ -55,43 +57,27 @@ export default {
         ],
       },
       fontSize: {
-        "2xs": ["0.6875rem", { lineHeight: "1rem", letterSpacing: "0.06em" }],
+        "2xs": ["0.6875rem", { lineHeight: "1rem", letterSpacing: "0.04em" }],
       },
       letterSpacing: {
-        tightest: "-0.035em",
+        tightest: "-0.02em",
+      },
+      borderRadius: {
+        xl: "0.75rem",
+        "2xl": "1rem",
       },
       transitionTimingFunction: {
         silk: "cubic-bezier(0.22, 1, 0.36, 1)",
-        swift: "cubic-bezier(0.4, 0, 0.2, 1)",
       },
       keyframes: {
+        // 只保留一处克制的进场，删除呼吸/扫描/脉冲/漂移等装饰动效
         "fade-rise": {
-          "0%": { opacity: "0", transform: "translateY(14px)" },
+          "0%": { opacity: "0", transform: "translateY(8px)" },
           "100%": { opacity: "1", transform: "translateY(0)" },
-        },
-        breathe: {
-          "0%, 100%": { opacity: "0.35" },
-          "50%": { opacity: "0.85" },
-        },
-        sweep: {
-          "0%": { transform: "translateX(-110%)" },
-          "100%": { transform: "translateX(210%)" },
-        },
-        "pulse-ring": {
-          "0%": { transform: "scale(0.75)", opacity: "0.7" },
-          "100%": { transform: "scale(1.6)", opacity: "0" },
-        },
-        drift: {
-          "0%, 100%": { transform: "translate3d(0,0,0)" },
-          "50%": { transform: "translate3d(0,-10px,0)" },
         },
       },
       animation: {
-        "fade-rise": "fade-rise 0.7s cubic-bezier(0.22, 1, 0.36, 1) both",
-        breathe: "breathe 3.6s ease-in-out infinite",
-        sweep: "sweep 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite",
-        "pulse-ring": "pulse-ring 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite",
-        drift: "drift 7s ease-in-out infinite",
+        "fade-rise": "fade-rise 0.4s cubic-bezier(0.22, 1, 0.36, 1) both",
       },
     },
   },

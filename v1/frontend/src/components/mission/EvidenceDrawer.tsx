@@ -70,22 +70,22 @@ export function EvidenceDrawer({
             exit={{ opacity: 0 }}
             transition={{ duration: 0.26 }}
             onClick={onClose}
-            className="fixed inset-0 z-40 bg-ink-950/60 backdrop-blur-[2px]"
+            className="fixed inset-0 z-40 bg-canvas-alt"
           />
           <motion.aside
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
             exit={{ x: "100%" }}
             transition={{ duration: 0.44, ease: EASE }}
-            className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[46rem] flex-col border-l border-white/[0.08] bg-ink-900/95 backdrop-blur-2xl"
+            className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[46rem] flex-col border-l border-line bg-surface"
           >
-            <header className="flex items-start justify-between gap-4 border-b border-white/[0.07] px-6 py-5">
+            <header className="flex items-start justify-between gap-4 border-b border-line px-6 py-5">
               <div className="min-w-0">
                 <div className="label mb-1.5">Evidence Chain</div>
-                <h3 className="truncate text-base font-semibold tracking-tight text-mist-50">
+                <h3 className="truncate text-base font-semibold tracking-tight text-ink">
                   证据明细 · {missionNo ?? "—"}
                 </h3>
-                <p className="mt-1 text-xs text-mist-300">
+                <p className="mt-1 text-xs text-muted">
                   每个关键结论都必须引用证据编号；证据来自只读工具调用，写入后不可篡改。
                 </p>
               </div>
@@ -95,7 +95,7 @@ export function EvidenceDrawer({
             </header>
 
             {stats ? (
-              <div className="grid grid-cols-4 gap-px border-b border-white/[0.07] bg-white/[0.02]">
+              <div className="grid grid-cols-4 gap-px border-b border-line bg-surface-sunken">
                 <Stat label="证据条目" value={formatNumber(items.length)} />
                 <Stat label="涉及工具" value={formatNumber(stats.tools)} />
                 <Stat label="来源系统" value={formatNumber(stats.systems)} />
@@ -104,11 +104,11 @@ export function EvidenceDrawer({
             ) : null}
 
             <div className="flex min-h-0 flex-1">
-              <div className="w-[17rem] shrink-0 overflow-y-auto border-r border-white/[0.06] px-3 py-3">
+              <div className="w-[17rem] shrink-0 overflow-y-auto border-r border-line px-3 py-3">
                 {loading && !items.length ? (
                   <LoadingRows rows={4} />
                 ) : items.length === 0 ? (
-                  <p className="px-2 py-6 text-xs leading-relaxed text-mist-300">
+                  <p className="px-2 py-6 text-xs leading-relaxed text-muted">
                     该任务暂无证据记录。只读工具调用完成后，证据会连带哈希一并写入。
                   </p>
                 ) : (
@@ -118,19 +118,19 @@ export function EvidenceDrawer({
                         <button
                           type="button"
                           onClick={() => setSelected(item.evidence_no)}
-                          className={`w-full rounded-xl border px-3 py-2.5 text-left transition-all duration-300 ease-silk ${
+                          className={`w-full rounded-xl border px-3 py-2.5 text-left transition-colors duration-200 ${
                             current?.evidence_no === item.evidence_no
-                              ? "border-amber-core/40 bg-amber-core/[0.09]"
-                              : "border-white/[0.06] bg-white/[0.02] hover:border-white/[0.13] hover:bg-white/[0.04]"
+                              ? "border-accent-line/40 bg-accent/[0.09]"
+                              : "border-line bg-surface-sunken hover:border-line-strong hover:bg-canvas-alt"
                           }`}
                         >
-                          <span className="num block text-2xs text-amber-glow/90">
+                          <span className="num block text-2xs text-accent/90">
                             {item.evidence_no}
                           </span>
-                          <span className="mt-1 block truncate text-xs text-mist-100">
+                          <span className="mt-1 block truncate text-xs text-ink">
                             {TOOL_LABEL[item.tool_name] ?? item.tool_name}
                           </span>
-                          <span className="mt-0.5 block truncate font-mono text-[10px] text-mist-300/70">
+                          <span className="mt-0.5 block truncate font-mono text-[10px] text-muted">
                             {item.source_reference}
                           </span>
                         </button>
@@ -164,7 +164,7 @@ function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div className="px-5 py-3.5">
       <div className="label mb-1">{label}</div>
-      <div className="num text-sm text-mist-100">{value}</div>
+      <div className="num text-sm text-ink">{value}</div>
     </div>
   );
 }
@@ -180,12 +180,12 @@ function EvidenceDetail({ item }: { item: EvidenceView }) {
     >
       <div>
         <div className="flex flex-wrap items-center gap-2">
-          <span className="num text-sm text-amber-glow">{item.evidence_no}</span>
+          <span className="num text-sm text-accent">{item.evidence_no}</span>
           <ToneChip label={item.evidence_type} tone="info" />
           <ToneChip label={TOOL_LABEL[item.tool_name] ?? item.tool_name} tone="idle" />
         </div>
-        <h4 className="mt-3 text-base font-medium text-mist-50">{item.source_reference}</h4>
-        <p className="mt-1 text-xs text-mist-300">
+        <h4 className="mt-3 text-base font-medium text-ink">{item.source_reference}</h4>
+        <p className="mt-1 text-xs text-muted">
           {item.source_system} · 观测于 {formatDateTime(item.observed_at)} · 置信度{" "}
           {formatDecimal(item.confidence)}
         </p>
@@ -193,17 +193,17 @@ function EvidenceDetail({ item }: { item: EvidenceView }) {
 
       <div>
         <div className="label mb-2">Evidence Payload</div>
-        <pre className="max-h-[22rem] overflow-auto rounded-xl border border-white/[0.07] bg-ink-950/70 p-4 font-mono text-[11px] leading-relaxed text-mist-200">
+        <pre className="max-h-[22rem] overflow-auto rounded-xl border border-line bg-surface-sunken p-4 font-mono text-[11px] leading-relaxed text-ink-soft">
           {JSON.stringify(item.evidence_payload, null, 2)}
         </pre>
       </div>
 
       <div>
         <div className="label mb-2">SHA-256 Content Hash</div>
-        <p className="break-all rounded-xl border border-white/[0.07] bg-white/[0.02] px-4 py-3 font-mono text-[11px] leading-relaxed text-mist-300">
+        <p className="break-all rounded-xl border border-line bg-surface-sunken px-4 py-3 font-mono text-[11px] leading-relaxed text-muted">
           {item.evidence_hash}
         </p>
-        <p className="mt-2 text-[11px] leading-relaxed text-mist-300/80">
+        <p className="mt-2 text-[11px] leading-relaxed text-muted/80">
           证据载荷与哈希同时写入审计链，用于事后复盘与防篡改校验。
         </p>
       </div>

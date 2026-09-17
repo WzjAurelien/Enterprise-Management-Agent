@@ -92,7 +92,7 @@ export default function MonitoringPage() {
       />
 
       {message ? (
-        <div className="rounded-xl border border-white/[0.08] bg-white/[0.03] px-4 py-3 text-xs text-mist-200">
+        <div className="rounded-xl border border-line bg-canvas-alt px-4 py-3 text-xs text-ink-soft">
           {message}
         </div>
       ) : null}
@@ -102,7 +102,7 @@ export default function MonitoringPage() {
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5, ease: EASE }}
-          className="rounded-2xl border border-amber-core/25 bg-amber-core/[0.06] px-5 py-4"
+          className="rounded-2xl border border-accent-line/25 bg-accent/[0.06] px-5 py-4"
         >
           <div className="flex flex-wrap items-center gap-3">
             <StatusChip
@@ -110,7 +110,7 @@ export default function MonitoringPage() {
               label={MONITORING_STATUS_LABEL[lastRun.status]?.label ?? lastRun.status}
               tone={MONITORING_STATUS_LABEL[lastRun.status]?.tone ?? "idle"}
             />
-            <span className="num text-xs text-mist-200">
+            <span className="num text-xs text-ink-soft">
               异常 {lastRun.anomaly_count} 条 · 指纹 {lastRun.anomaly_fingerprint}
             </span>
             <ToneChip
@@ -120,13 +120,13 @@ export default function MonitoringPage() {
             {lastRun.mission_no ? (
               <Link
                 to={`/missions?mission=${lastRun.mission_no}`}
-                className="num text-xs text-amber-glow underline-offset-2 hover:underline"
+                className="num text-xs text-accent underline-offset-2 hover:underline"
               >
                 查看任务 {lastRun.mission_no} →
               </Link>
             ) : null}
           </div>
-          <p className="mt-2 text-[11px] leading-relaxed text-mist-300">
+          <p className="mt-2 text-[11px] leading-relaxed text-muted">
             SKIPPED_NO_ANOMALIES 表示 SQL 未发现异常；SKIPPED_UNCHANGED 表示异常集合与上次相同，
             因此跳过模型调用——这正是控制成本的关键机制。
           </p>
@@ -187,7 +187,7 @@ export default function MonitoringPage() {
               </div>
 
               {current ? (
-                <div className="border-t border-white/[0.06] pt-4">
+                <div className="border-t border-line pt-4">
                   <KeyValue
                     columns={2}
                     items={[
@@ -215,7 +215,7 @@ export default function MonitoringPage() {
               ) : null}
 
               {current?.last_error ? (
-                <p className="rounded-lg border border-signal-danger/25 bg-signal-danger/[0.06] px-3 py-2.5 text-[11px] leading-relaxed text-signal-danger">
+                <p className="rounded-lg border border-signal-danger/40 bg-signal-danger-soft px-3 py-2.5 text-[11px] leading-relaxed text-signal-danger">
                   {current.last_error}
                 </p>
               ) : null}
@@ -227,13 +227,13 @@ export default function MonitoringPage() {
           <div className="flex items-center justify-between px-5 py-4">
             <div>
               <div className="label mb-1">Run History</div>
-              <h3 className="text-base font-semibold tracking-tight text-mist-50">巡查运行历史</h3>
+              <h3 className="text-base font-semibold tracking-tight text-ink">巡查运行历史</h3>
             </div>
             <button type="button" onClick={runs.reload} className="btn-ghost px-3 py-1.5 text-xs">
               刷新
             </button>
           </div>
-          <div className="max-h-[26rem] overflow-y-auto border-t border-white/[0.06]">
+          <div className="max-h-[26rem] overflow-y-auto border-t border-line">
             {runs.loading && !runs.data ? (
               <div className="p-5">
                 <LoadingRows rows={5} />
@@ -244,8 +244,8 @@ export default function MonitoringPage() {
               </div>
             ) : (
               <table className="w-full border-collapse text-left">
-                <thead className="sticky top-0 z-10 bg-ink-900/95 backdrop-blur">
-                  <tr className="text-2xs uppercase tracking-[0.14em] text-mist-300/60">
+                <thead className="sticky top-0 z-10 bg-surface">
+                  <tr className="text-2xs uppercase tracking-[0.14em] text-faint">
                     <th className="px-5 py-3 font-normal">状态</th>
                     <th className="px-3 py-3 font-normal">开始时间</th>
                     <th className="px-3 py-3 font-normal">耗时</th>
@@ -266,21 +266,21 @@ export default function MonitoringPage() {
                         initial={{ opacity: 0 }}
                         animate={{ opacity: 1 }}
                         transition={{ duration: 0.36, ease: EASE, delay: index * 0.03 }}
-                        className="border-t border-white/[0.05] transition-colors hover:bg-white/[0.03]"
+                        className="border-t border-line transition-colors hover:bg-canvas-alt"
                       >
                         <td className="px-5 py-3">
                           <span className="flex items-center gap-2">
                             <span className={`h-1.5 w-1.5 rounded-full ${toneDot(meta?.tone ?? "idle")}`} />
-                            <span className="text-xs text-mist-200">{meta?.label ?? record.status}</span>
+                            <span className="text-xs text-ink-soft">{meta?.label ?? record.status}</span>
                           </span>
                         </td>
-                        <td className="num px-3 py-3 text-xs text-mist-300">
+                        <td className="num px-3 py-3 text-xs text-muted">
                           {formatDateTime(record.started_at)}
                         </td>
-                        <td className="num px-3 py-3 text-xs text-mist-300">
+                        <td className="num px-3 py-3 text-xs text-muted">
                           {formatDuration(duration)}
                         </td>
-                        <td className="num px-3 py-3 text-xs text-mist-300">
+                        <td className="num px-3 py-3 text-xs text-muted">
                           {record.anomaly_count}
                           {record.agent_triggered ? (
                             <span className="ml-1.5 text-signal-ok/80">· 已触发</span>
@@ -290,12 +290,12 @@ export default function MonitoringPage() {
                           {record.mission_no ? (
                             <Link
                               to={`/missions?mission=${record.mission_no}`}
-                              className="num text-xs text-amber-glow/90 underline-offset-2 hover:underline"
+                              className="num text-xs text-accent/90 underline-offset-2 hover:underline"
                             >
                               {record.mission_no}
                             </Link>
                           ) : (
-                            <span className="text-xs text-mist-300/60">—</span>
+                            <span className="text-xs text-faint">—</span>
                           )}
                         </td>
                       </motion.tr>
@@ -312,7 +312,7 @@ export default function MonitoringPage() {
         <div className="flex items-center justify-between px-5 py-4">
           <div>
             <div className="label mb-1">Model Usage</div>
-            <h3 className="text-base font-semibold tracking-tight text-mist-50">模型调用明细</h3>
+            <h3 className="text-base font-semibold tracking-tight text-ink">模型调用明细</h3>
           </div>
           <button type="button" onClick={usage.reload} className="btn-ghost px-3 py-1.5 text-xs">
             刷新
@@ -320,7 +320,7 @@ export default function MonitoringPage() {
         </div>
 
         {usage.data ? (
-          <div className="grid grid-cols-2 gap-px border-y border-white/[0.06] bg-white/[0.02] sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-px border-y border-line bg-surface-sunken sm:grid-cols-4">
             <UsageStat label="累计运行" value={formatNumber(usage.data.total_runs)} />
             <UsageStat label="模型调用" value={formatNumber(usage.data.total_model_calls)} />
             <UsageStat
@@ -345,8 +345,8 @@ export default function MonitoringPage() {
             </div>
           ) : (
             <table className="w-full border-collapse text-left">
-              <thead className="sticky top-0 z-10 bg-ink-900/95 backdrop-blur">
-                <tr className="text-2xs uppercase tracking-[0.14em] text-mist-300/60">
+              <thead className="sticky top-0 z-10 bg-surface">
+                <tr className="text-2xs uppercase tracking-[0.14em] text-faint">
                   <th className="px-5 py-3 font-normal">任务号</th>
                   <th className="px-3 py-3 font-normal">模型</th>
                   <th className="px-3 py-3 font-normal">调用</th>
@@ -363,31 +363,31 @@ export default function MonitoringPage() {
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
                     transition={{ duration: 0.36, ease: EASE, delay: index * 0.02 }}
-                    className="border-t border-white/[0.05] transition-colors hover:bg-white/[0.03]"
+                    className="border-t border-line transition-colors hover:bg-canvas-alt"
                   >
                     <td className="px-5 py-3">
                       <Link
                         to={`/missions?mission=${run.mission_no}`}
-                        className="num text-xs text-mist-100 underline-offset-2 hover:text-amber-glow hover:underline"
+                        className="num text-xs text-ink underline-offset-2 hover:text-accent hover:underline"
                       >
                         {run.mission_no}
                       </Link>
                     </td>
-                    <td className="px-3 py-3 text-xs text-mist-300">
+                    <td className="px-3 py-3 text-xs text-muted">
                       <div className="truncate">{run.model_name}</div>
-                      <div className="num text-[10px] text-mist-300/60">{run.model_provider}</div>
+                      <div className="num text-[10px] text-faint">{run.model_provider}</div>
                     </td>
-                    <td className="num px-3 py-3 text-xs text-mist-300">{run.model_call_count}</td>
-                    <td className="num px-3 py-3 text-xs text-mist-300">
+                    <td className="num px-3 py-3 text-xs text-muted">{run.model_call_count}</td>
+                    <td className="num px-3 py-3 text-xs text-muted">
                       {formatNumber(run.input_tokens)}
                     </td>
-                    <td className="num px-3 py-3 text-xs text-mist-300">
+                    <td className="num px-3 py-3 text-xs text-muted">
                       {formatNumber(run.output_tokens)}
                     </td>
-                    <td className="num px-3 py-3 text-xs text-mist-300">
+                    <td className="num px-3 py-3 text-xs text-muted">
                       {formatDuration(run.model_latency_ms)}
                     </td>
-                    <td className="num px-5 py-3 text-xs text-mist-300">
+                    <td className="num px-5 py-3 text-xs text-muted">
                       {formatDateTime(run.started_at)}
                     </td>
                   </motion.tr>
@@ -415,23 +415,23 @@ function ToggleRow({
   return (
     <div className="flex items-start justify-between gap-4">
       <div className="min-w-0">
-        <div className="text-xs font-medium text-mist-100">{label}</div>
-        <p className="mt-1 text-[11px] leading-relaxed text-mist-300">{description}</p>
+        <div className="text-xs font-medium text-ink">{label}</div>
+        <p className="mt-1 text-[11px] leading-relaxed text-muted">{description}</p>
       </div>
       <button
         type="button"
         role="switch"
         aria-checked={checked}
         onClick={() => onChange(!checked)}
-        className={`relative mt-0.5 h-6 w-11 shrink-0 rounded-full border transition-all duration-400 ease-silk ${
-          checked ? "border-amber-core/50 bg-amber-core/25" : "border-white/10 bg-white/[0.05]"
+        className={`relative mt-0.5 h-6 w-11 shrink-0 rounded-full border transition-colors duration-200 ${
+          checked ? "border-accent-line/50 bg-accent/25" : "border-line bg-canvas-alt"
         }`}
       >
         <motion.span
           layout
           transition={{ duration: 0.32, ease: EASE }}
           className={`absolute top-[3px] h-[18px] w-[18px] rounded-full ${
-            checked ? "left-[24px] bg-amber-glow" : "left-[3px] bg-mist-300/70"
+            checked ? "left-[24px] bg-accent" : "left-[3px] bg-faint"
           }`}
         />
       </button>
@@ -459,8 +459,8 @@ function SliderRow({
   return (
     <div>
       <div className="mb-2 flex items-center justify-between">
-        <span className="text-xs font-medium text-mist-100">{label}</span>
-        <span className="num text-xs text-amber-glow">
+        <span className="text-xs font-medium text-ink">{label}</span>
+        <span className="num text-xs text-accent">
           {value} {suffix}
         </span>
       </div>
@@ -471,9 +471,9 @@ function SliderRow({
         step={step}
         value={value}
         onChange={(event) => onChange(Number(event.target.value))}
-        className="h-1 w-full cursor-pointer appearance-none rounded-full bg-white/[0.08] accent-amber-core outline-none [&::-webkit-slider-thumb]:h-3.5 [&::-webkit-slider-thumb]:w-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-amber-core [&::-webkit-slider-thumb]:shadow-[0_0_0_4px_rgba(245,158,11,0.15)]"
+        className="h-1 w-full cursor-pointer appearance-none rounded-full bg-canvas-alt accent-accent outline-none [&::-webkit-slider-thumb]:h-3.5 [&::-webkit-slider-thumb]:w-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-accent [&::-webkit-slider-thumb]:shadow-[0_0_0_3px_rgba(194,112,58,0.18)]"
       />
-      <div className="mt-1.5 flex justify-between font-mono text-[10px] text-mist-300/50">
+      <div className="mt-1.5 flex justify-between font-mono text-[10px] text-muted/50">
         <span>
           {min} {suffix}
         </span>
@@ -489,7 +489,7 @@ function UsageStat({ label, value }: { label: string; value: string }) {
   return (
     <div className="px-5 py-4">
       <div className="label mb-1.5">{label}</div>
-      <div className="num text-lg text-mist-50">{value}</div>
+      <div className="num text-lg text-ink">{value}</div>
     </div>
   );
 }

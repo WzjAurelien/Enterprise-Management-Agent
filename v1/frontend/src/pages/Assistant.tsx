@@ -367,10 +367,10 @@ export default function AssistantPage() {
 
   return (
     <div className="flex h-[100dvh] flex-col">
-      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.06] px-6 py-5">
+      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-line px-6 py-5">
         <div className="min-w-0">
-          <h1 className="text-xl font-semibold tracking-tightest text-mist-50">经营助手</h1>
-          <p className="mt-1.5 text-sm text-mist-300">
+          <h1 className="text-xl font-semibold tracking-tightest text-ink">经营助手</h1>
+          <p className="mt-1.5 text-sm text-muted">
             询问经营问题，查看数据结论和处理建议。
           </p>
         </div>
@@ -398,17 +398,17 @@ export default function AssistantPage() {
 
       <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[14rem_minmax(0,1fr)]">
         {/* 对话历史与巡查结果 */}
-        <aside className="hidden min-h-0 flex-col border-r border-white/[0.06] lg:flex">
-          <div className="border-b border-white/[0.06] px-3 py-3">
-            <div className="grid grid-cols-2 gap-1 rounded-lg border border-white/[0.07] bg-black/10 p-1">
+        <aside className="hidden min-h-0 flex-col border-r border-line lg:flex">
+          <div className="border-b border-line px-3 py-3">
+            <div className="grid grid-cols-2 gap-1 rounded-lg border border-line bg-black/10 p-1">
               <button
                 type="button"
                 aria-pressed={sidebarSection === "conversations"}
                 onClick={() => setSidebarSection("conversations")}
                 className={`rounded-md px-2 py-2 text-sm font-medium transition-colors ${
                   sidebarSection === "conversations"
-                    ? "bg-white/[0.09] text-mist-50 shadow-sm"
-                    : "text-mist-300 hover:bg-white/[0.04] hover:text-mist-100"
+                    ? "bg-canvas-alt text-ink shadow-sm"
+                    : "text-muted hover:bg-canvas-alt hover:text-ink"
                 }`}
               >
                 对话历史
@@ -419,8 +419,8 @@ export default function AssistantPage() {
                 onClick={() => setSidebarSection("monitoring")}
                 className={`rounded-md px-2 py-2 text-sm font-medium transition-colors ${
                   sidebarSection === "monitoring"
-                    ? "bg-white/[0.09] text-mist-50 shadow-sm"
-                    : "text-mist-300 hover:bg-white/[0.04] hover:text-mist-100"
+                    ? "bg-canvas-alt text-ink shadow-sm"
+                    : "text-muted hover:bg-canvas-alt hover:text-ink"
                 }`}
               >
                 巡查结果
@@ -428,7 +428,7 @@ export default function AssistantPage() {
             </div>
           </div>
           <div className="flex items-center justify-between px-4 py-3">
-            <span className="text-sm font-medium text-mist-200">
+            <span className="text-sm font-medium text-ink-soft">
               {sidebarSection === "conversations" ? "最近对话" : "最近巡查"}
             </span>
             <button
@@ -436,7 +436,7 @@ export default function AssistantPage() {
               onClick={() =>
                 void (sidebarSection === "conversations" ? loadSessions() : loadMonitorMissions())
               }
-              className="text-xs text-mist-300 transition-colors hover:text-mist-100"
+              className="text-xs text-muted transition-colors hover:text-ink"
             >
               刷新
             </button>
@@ -447,7 +447,7 @@ export default function AssistantPage() {
                 {sessionsLoading && sessions.length === 0 ? (
                   <LoadingRows rows={3} />
                 ) : sessions.length === 0 ? (
-                  <p className="px-2 py-4 text-xs leading-relaxed text-mist-300">
+                  <p className="px-2 py-4 text-xs leading-relaxed text-muted">
                     暂无对话。提出第一个经营问题后，对话会保存在这里。
                   </p>
                 ) : (
@@ -461,16 +461,16 @@ export default function AssistantPage() {
                             setResolvedMission(null);
                             setParams({ session: item.session_id }, { replace: true });
                           }}
-                          className={`w-full rounded-xl border px-3 py-2.5 text-left transition-all duration-300 ease-silk ${
+                          className={`w-full rounded-xl border px-3 py-2.5 text-left transition-colors duration-200 ${
                             session?.session_id === item.session_id
-                              ? "border-amber-core/40 bg-amber-core/[0.08]"
-                              : "border-white/[0.06] bg-white/[0.02] hover:border-white/[0.13] hover:bg-white/[0.04]"
+                              ? "border-accent-line/40 bg-accent/[0.08]"
+                              : "border-line bg-surface-sunken hover:border-line-strong hover:bg-canvas-alt"
                           }`}
                         >
-                          <span className="line-clamp-2 text-sm leading-snug text-mist-100">
+                          <span className="line-clamp-2 text-sm leading-snug text-ink">
                             {item.title || "未命名会话"}
                           </span>
-                          <span className="mt-1.5 block text-xs text-mist-300/70">
+                          <span className="mt-1.5 block text-xs text-muted">
                             {item.turn_count} 轮 · {relativeTime(item.updated_at)}
                           </span>
                         </button>
@@ -482,7 +482,7 @@ export default function AssistantPage() {
                   <button
                     type="button"
                     onClick={() => void loadSessions(nextCursor)}
-                    className="mt-3 w-full rounded-xl border border-white/[0.07] bg-white/[0.02] px-3 py-2 text-xs text-mist-200 transition-all hover:border-white/[0.15] hover:bg-white/[0.05]"
+                    className="mt-3 w-full rounded-xl border border-line bg-surface-sunken px-3 py-2 text-xs text-ink-soft transition-all hover:border-line-strong hover:bg-canvas-alt"
                   >
                     加载更多对话
                   </button>
@@ -491,7 +491,7 @@ export default function AssistantPage() {
             ) : monitorLoading && monitorMissions.length === 0 ? (
               <LoadingRows rows={3} />
             ) : monitorMissions.length === 0 ? (
-              <p className="px-2 py-4 text-xs leading-relaxed text-mist-300">
+              <p className="px-2 py-4 text-xs leading-relaxed text-muted">
                 暂无巡查结果。定时巡查或手动巡查完成后，结果会显示在这里。
               </p>
             ) : (
@@ -509,23 +509,23 @@ export default function AssistantPage() {
                           setResolvedMission(null);
                           setParams({ mission: item.mission_no }, { replace: true });
                         }}
-                        className={`w-full rounded-xl border px-3 py-3 text-left transition-all duration-300 ease-silk ${
+                        className={`w-full rounded-xl border px-3 py-3 text-left transition-colors duration-200 ${
                           missionParam === item.mission_no
-                            ? "border-amber-core/40 bg-amber-core/[0.08]"
-                            : "border-white/[0.06] bg-white/[0.02] hover:border-white/[0.13] hover:bg-white/[0.04]"
+                            ? "border-accent-line/40 bg-accent/[0.08]"
+                            : "border-line bg-surface-sunken hover:border-line-strong hover:bg-canvas-alt"
                         }`}
                       >
-                        <span className="line-clamp-2 text-sm font-medium leading-snug text-mist-100">
+                        <span className="line-clamp-2 text-sm font-medium leading-snug text-ink">
                           {item.title || "经营巡查"}
                         </span>
                         <span className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-                          <span className={itemStatus.tone === "danger" ? "text-red-300" : "text-mist-200"}>
+                          <span className={itemStatus.tone === "danger" ? "text-red-300" : "text-ink-soft"}>
                             {itemStatus.label}
                           </span>
-                          <span className="text-mist-300/50">·</span>
-                          <span className="text-mist-300">{itemPriority.label}优先级</span>
+                          <span className="text-muted/50">·</span>
+                          <span className="text-muted">{itemPriority.label}优先级</span>
                         </span>
-                        <span className="mt-1.5 block text-xs text-mist-300/70">
+                        <span className="mt-1.5 block text-xs text-muted">
                           {relativeTime(item.created_at)}
                         </span>
                       </button>
@@ -596,13 +596,13 @@ export default function AssistantPage() {
                   ) : null}
 
                   {submitError ? (
-                    <div className="rounded-xl border border-signal-danger/25 bg-signal-danger/[0.07] px-4 py-3 text-xs leading-relaxed text-signal-danger">
+                    <div className="rounded-xl border border-signal-danger/40 bg-signal-danger-soft px-4 py-3 text-xs leading-relaxed text-signal-danger">
                       {submitError}
                     </div>
                   ) : null}
 
                   {displayed?.lookupMissed ? (
-                    <div className="rounded-xl border border-signal-warn/25 bg-signal-warn/[0.06] px-4 py-3 text-xs leading-relaxed text-signal-warn/90">
+                    <div className="rounded-xl border border-signal-warn/40 bg-signal-warn-soft px-4 py-3 text-xs leading-relaxed text-signal-warn">
                       这一轮提问没有可关联的任务记录：调查在写入助手回复前就终止了，
                       因此没有生成交付结果。重新提问即可发起一次新的调查。
                     </div>
@@ -614,7 +614,7 @@ export default function AssistantPage() {
             </div>
           </div>
 
-          <div className="border-t border-white/[0.06] bg-ink-950/60 px-5 py-4 backdrop-blur-xl sm:px-7">
+          <div className="border-t border-line bg-canvas-alt px-5 py-4 sm:px-7">
             <div className="mx-auto max-w-3xl">
               <div className="mb-3 flex flex-wrap gap-2">
                 {SUGGESTIONS.slice(0, messages.length ? 2 : 4).map((suggestion) => (
@@ -623,7 +623,7 @@ export default function AssistantPage() {
                     type="button"
                     disabled={submitting || running}
                     onClick={() => void submit(suggestion)}
-                    className="rounded-full border border-white/[0.08] bg-white/[0.02] px-3 py-1.5 text-xs text-mist-300 transition-all duration-300 ease-silk hover:border-amber-core/35 hover:bg-amber-core/[0.07] hover:text-amber-glow disabled:cursor-not-allowed disabled:opacity-40"
+                    className="rounded-full border border-line bg-surface-sunken px-3 py-1.5 text-xs text-muted transition-colors duration-200 hover:border-accent-line hover:bg-accent-soft hover:text-accent disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     {suggestion}
                   </button>
@@ -689,10 +689,10 @@ function WelcomePanel({ onPick }: { onPick: (question: string) => void }) {
       className="mx-auto max-w-3xl"
     >
       <Panel className="overflow-hidden">
-        <h2 className="text-xl font-semibold tracking-tight text-mist-50">
+        <h2 className="text-xl font-semibold tracking-tight text-ink">
           想先看哪件事？
         </h2>
-        <p className="mt-2 text-sm leading-relaxed text-mist-300">
+        <p className="mt-2 text-sm leading-relaxed text-muted">
           选择一个常见问题，或在下方直接提问。
         </p>
         <div className="mt-5 grid gap-2 sm:grid-cols-2">
@@ -704,9 +704,9 @@ function WelcomePanel({ onPick }: { onPick: (question: string) => void }) {
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.44, ease: EASE, delay: 0.1 + index * 0.05 }}
-              className="group rounded-xl border border-white/[0.07] bg-white/[0.02] px-4 py-3.5 text-left transition-all duration-400 ease-silk hover:border-amber-core/35 hover:bg-amber-core/[0.06]"
+              className="group rounded-xl border border-line bg-surface-sunken px-4 py-3.5 text-left transition-colors duration-200 hover:border-accent-line hover:bg-accent-soft"
             >
-              <span className="block text-sm leading-relaxed text-mist-200 group-hover:text-mist-50">
+              <span className="block text-sm leading-relaxed text-ink-soft group-hover:text-ink">
                 {suggestion}
               </span>
             </motion.button>
@@ -714,7 +714,7 @@ function WelcomePanel({ onPick }: { onPick: (question: string) => void }) {
         </div>
       </Panel>
 
-      <p className="mt-4 px-1 text-sm leading-relaxed text-mist-300">
+      <p className="mt-4 px-1 text-sm leading-relaxed text-muted">
         当前只查询企业数据；涉及库存、客户或排产变更时，需要负责人确认。
       </p>
     </motion.div>
@@ -749,8 +749,8 @@ function ChatBubble({
       <span
         className={`mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border text-[10px] ${
           isUser
-            ? "border-white/10 bg-white/[0.04] text-mist-300"
-            : "border-amber-core/30 bg-amber-core/[0.12] text-amber-glow"
+            ? "border-line bg-canvas-alt text-muted"
+            : "border-accent-line bg-accent/[0.12] text-accent"
         }`}
       >
         {isUser ? "你" : "AI"}
@@ -759,8 +759,8 @@ function ChatBubble({
         <div
           className={`inline-block rounded-2xl border px-4 py-3 text-left text-sm leading-relaxed ${
             isUser
-              ? "border-white/[0.08] bg-white/[0.035] text-mist-100"
-              : "border-amber-core/20 bg-amber-core/[0.045] text-mist-100"
+              ? "border-line bg-canvas-alt text-ink"
+              : "border-accent-line/20 bg-accent/[0.045] text-ink"
           }`}
         >
           <p className="whitespace-pre-wrap">{content}</p>
@@ -771,7 +771,7 @@ function ChatBubble({
                   key={evidenceNo}
                   type="button"
                   onClick={() => onOpenEvidence(evidenceNo)}
-                  className="num chip border-amber-core/25 bg-amber-core/[0.08] text-amber-glow transition-all duration-300 hover:border-amber-core/50"
+                  className="num chip border-accent-line/25 bg-accent/[0.08] text-accent transition-colors duration-200 hover:border-accent-line/50"
                 >
                   {evidenceNo}
                 </button>
@@ -780,7 +780,7 @@ function ChatBubble({
           ) : null}
         </div>
         <div
-          className={`mt-1.5 flex items-center gap-3 text-xs text-mist-300/60 ${
+          className={`mt-1.5 flex items-center gap-3 text-xs text-faint ${
             isUser ? "justify-end" : ""
           }`}
         >
@@ -789,7 +789,7 @@ function ChatBubble({
             <button
               type="button"
               onClick={() => onOpenMission(missionNo)}
-              className="transition-colors hover:text-amber-glow"
+              className="transition-colors hover:text-accent"
             >
               查看任务记录
             </button>
@@ -857,7 +857,7 @@ function MissionStatusCard({
       initial={{ opacity: 0, y: 16 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.5, ease: EASE }}
-      className="border-y border-white/[0.08] py-5"
+      className="border-y border-line py-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
@@ -866,12 +866,12 @@ function MissionStatusCard({
         </div>
         <div className="flex items-center gap-3">
           {running ? (
-            <span className="flex items-center gap-2 text-xs text-mist-300">
+            <span className="flex items-center gap-2 text-xs text-muted">
               <LiveDot />
               已耗时 {formatDuration(elapsed)}
             </span>
           ) : (
-            <span className="text-xs text-mist-300">
+            <span className="text-xs text-muted">
               用时 {formatDuration(settledDuration ?? undefined)}
             </span>
           )}
@@ -887,10 +887,10 @@ function MissionStatusCard({
         <div className="mt-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h2 className="text-lg font-semibold text-mist-50">
+              <h2 className="text-lg font-semibold text-ink">
                 {latestProgress?.title ?? "正在启动经营调查"}
               </h2>
-              <p className="mt-1.5 text-xs leading-relaxed text-mist-300">
+              <p className="mt-1.5 text-xs leading-relaxed text-muted">
                 {String(latestProgress?.details.summary ?? "正在读取任务约束并准备调查计划。")}
               </p>
             </div>
@@ -904,10 +904,10 @@ function MissionStatusCard({
                 <div key={phase.key} className="min-w-0">
                   <div
                     className={`h-1 rounded-full ${
-                      done ? "bg-signal-ok" : current ? "bg-amber-core" : "bg-white/[0.08]"
+                      done ? "bg-signal-ok" : current ? "bg-accent" : "bg-canvas-alt"
                     }`}
                   />
-                  <div className={`mt-2 truncate text-xs ${current ? "text-mist-100" : "text-mist-300/70"}`}>
+                  <div className={`mt-2 truncate text-xs ${current ? "text-ink" : "text-muted"}`}>
                     {phase.label}
                   </div>
                 </div>
@@ -916,9 +916,9 @@ function MissionStatusCard({
           </div>
 
           {planEvent ? (
-            <div className="mt-5 rounded-xl border border-white/[0.08] bg-white/[0.02] p-4">
-              <div className="text-sm font-semibold text-mist-100">调查计划</div>
-              <p className="mt-2 line-clamp-3 text-sm leading-relaxed text-mist-300">
+            <div className="mt-5 rounded-xl border border-line bg-surface-sunken p-4">
+              <div className="text-sm font-semibold text-ink">调查计划</div>
+              <p className="mt-2 line-clamp-3 text-sm leading-relaxed text-muted">
                 {String(planEvent.details.summary ?? "调查计划已生成。")}
               </p>
               {planSteps.length ? (
@@ -926,7 +926,7 @@ function MissionStatusCard({
                   {planSteps.map((step, index) => (
                     <li
                       key={step.event_id}
-                      className="rounded-lg border border-white/[0.07] bg-ink-900/40 px-2.5 py-1.5 text-xs text-mist-200"
+                      className="rounded-lg border border-line bg-surface-sunken px-2.5 py-1.5 text-xs text-ink-soft"
                     >
                       {index + 1}. {step.title}
                     </li>
@@ -939,11 +939,11 @@ function MissionStatusCard({
           <div className="mt-5 space-y-2">
             {progressEvents.slice(-3).map((event) => (
               <div key={event.event_id} className="flex items-start justify-between gap-4 text-sm">
-                <span className="min-w-0 text-mist-300">
+                <span className="min-w-0 text-muted">
                   <span className="mr-2 text-signal-ok">✓</span>
                   {event.title}
                 </span>
-                <span className="num shrink-0 text-mist-300/60">{formatClock(event.occurred_at)}</span>
+                <span className="num shrink-0 text-faint">{formatClock(event.occurred_at)}</span>
               </div>
             ))}
           </div>
@@ -967,11 +967,11 @@ function MissionStatusCard({
         </div>
       ) : payload ? (
         <div className="mt-5">
-          <div className="border-b border-white/[0.08] pb-5">
-            <h2 className="text-xl font-bold leading-snug text-mist-50">
+          <div className="border-b border-line pb-5">
+            <h2 className="text-xl font-bold leading-snug text-ink">
               当前有 {priorityFindings.length} 项经营问题需要优先关注
             </h2>
-            <p className="mt-2 text-sm leading-relaxed text-mist-300">{payload.answer.summary}</p>
+            <p className="mt-2 text-sm leading-relaxed text-muted">{payload.answer.summary}</p>
           </div>
 
           <div>
@@ -980,22 +980,22 @@ function MissionStatusCard({
               return (
                 <article
                   key={`${finding.domain}-${finding.statement}`}
-                  className="grid gap-3 border-b border-white/[0.07] py-5 sm:grid-cols-[2rem_minmax(0,1fr)_auto]"
+                  className="grid gap-3 border-b border-line py-5 sm:grid-cols-[2rem_minmax(0,1fr)_auto]"
                 >
-                  <span className="pt-0.5 text-sm font-semibold text-mist-300/70">{index + 1}</span>
+                  <span className="pt-0.5 text-sm font-semibold text-muted">{index + 1}</span>
                   <div>
-                    <h3 className="text-base font-bold leading-relaxed text-mist-50">
+                    <h3 className="text-base font-bold leading-relaxed text-ink">
                       {presentation.title}
                     </h3>
-                    <p className="mt-1.5 text-sm leading-relaxed text-mist-200">
+                    <p className="mt-1.5 text-sm leading-relaxed text-ink-soft">
                       {presentation.description}
                     </p>
                     <p className="mt-2 text-sm font-medium text-signal-risk">
                       {presentation.severity}
                       {presentation.metric ? ` · ${presentation.metric}` : ""}
                     </p>
-                    <p className="mt-3 text-sm leading-relaxed text-mist-300">
-                      <span className="font-semibold text-mist-100">建议：</span>
+                    <p className="mt-3 text-sm leading-relaxed text-muted">
+                      <span className="font-semibold text-ink">建议：</span>
                       {finding.recommended_action}
                     </p>
                   </div>
@@ -1010,38 +1010,38 @@ function MissionStatusCard({
           </div>
 
           {recommended ? (
-            <div className="mt-6 border-l-2 border-amber-core bg-amber-core/[0.055] px-4 py-4">
+            <div className="mt-6 border-l-2 border-accent-line bg-accent/[0.055] px-4 py-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-base font-bold text-mist-50">推荐处理方案：{recommended.title}</div>
+                <div className="text-base font-bold text-ink">推荐处理方案：{recommended.title}</div>
                 {recommendedRisk ? (
                   <span className="text-xs font-medium text-signal-risk">
                     {DECISION_LABEL[recommendedRisk.decision] ?? recommendedRisk.decision}
                   </span>
                 ) : null}
               </div>
-              <p className="mt-2 text-sm leading-relaxed text-mist-200">{recommended.summary}</p>
+              <p className="mt-2 text-sm leading-relaxed text-ink-soft">{recommended.summary}</p>
               {payload?.solution_portfolio?.recommendation_reason ? (
-                <p className="mt-2 text-sm leading-relaxed text-mist-300">
-                  <span className="font-semibold text-mist-100">推荐理由：</span>
+                <p className="mt-2 text-sm leading-relaxed text-muted">
+                  <span className="font-semibold text-ink">推荐理由：</span>
                   {payload.solution_portfolio.recommendation_reason}
                 </p>
               ) : null}
-              <div className="mt-4 border-t border-white/[0.08] pt-3">
-                <div className="text-sm font-semibold text-mist-100">执行步骤</div>
+              <div className="mt-4 border-t border-line pt-3">
+                <div className="text-sm font-semibold text-ink">执行步骤</div>
                 <ol className="mt-3 space-y-3">
                   {recommended.actions.map((action, index) => (
                     <li key={`${action.title}-${index}`} className="grid gap-2 sm:grid-cols-[1.5rem_minmax(0,1fr)]">
-                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white/[0.08] text-xs font-semibold text-mist-100">
+                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-canvas-alt text-xs font-semibold text-ink">
                         {index + 1}
                       </span>
                       <div>
-                        <div className="text-sm font-semibold leading-relaxed text-mist-50">{action.title}</div>
-                        <p className="mt-1 text-sm leading-relaxed text-mist-300">{action.description}</p>
-                        <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-mist-300">
+                        <div className="text-sm font-semibold leading-relaxed text-ink">{action.title}</div>
+                        <p className="mt-1 text-sm leading-relaxed text-muted">{action.description}</p>
+                        <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
                           <span>负责人：{action.owner_role || "待确认"}</span>
                           <span>时限：{action.time_window || "待确认"}</span>
                         </div>
-                        <p className="mt-1 text-xs leading-relaxed text-mist-300">
+                        <p className="mt-1 text-xs leading-relaxed text-muted">
                           完成标准：{action.completion_criteria || "形成可复核记录并完成内部确认"}
                         </p>
                       </div>
@@ -1065,14 +1065,14 @@ function MissionStatusCard({
           </div>
 
           {active.status === "ACTION_PENDING" ? (
-            <p className="mt-4 text-sm leading-relaxed text-mist-300">
+            <p className="mt-4 text-sm leading-relaxed text-muted">
               调查和方案已经完成；涉及库存、客户或排产变更的动作仍需人工审批。
             </p>
           ) : null}
         </div>
       ) : result?.latest_run?.run_status === "FAILED" ? (
         <div className="mt-3 space-y-2">
-          <p className="rounded-lg border border-signal-danger/25 bg-signal-danger/[0.07] px-3 py-2.5 text-sm leading-relaxed text-signal-danger">
+          <p className="rounded-lg border border-signal-danger/40 bg-signal-danger-soft px-3 py-2.5 text-sm leading-relaxed text-signal-danger">
             本次调查运行失败，未生成结构化交付物。已完成的工具调用与证据仍保存在审计时间线中，
             可据此判断失败发生在哪一步，或直接重新运行调查。
           </p>
@@ -1081,12 +1081,12 @@ function MissionStatusCard({
           </button>
         </div>
       ) : result?.latest_run?.run_status === "RUNNING" ? (
-        <p className="mt-3 text-xs leading-relaxed text-mist-300">
+        <p className="mt-3 text-xs leading-relaxed text-muted">
           任务已进入终态，但后端仍在写入运行结果（生成方案 → 风险审查 → 落库）。
           页面会继续轮询，结果写入后自动显示。
         </p>
       ) : (
-        <p className="mt-3 text-xs leading-relaxed text-mist-300">
+        <p className="mt-3 text-xs leading-relaxed text-muted">
           任务已结束，但该运行没有返回结构化结果。可读取时间线确认失败原因，或重新运行调查。
         </p>
       )}
@@ -1111,19 +1111,19 @@ function MissionDetailDrawer({
 }) {
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-40 flex justify-end bg-ink-950/65 backdrop-blur-sm" onClick={onClose}>
+    <div className="fixed inset-0 z-40 flex justify-end bg-canvas/65" onClick={onClose}>
       <motion.aside
         initial={{ x: 48, opacity: 0 }}
         animate={{ x: 0, opacity: 1 }}
         exit={{ x: 48, opacity: 0 }}
         transition={{ duration: 0.3, ease: EASE }}
         onClick={(event) => event.stopPropagation()}
-        className="flex h-full w-full max-w-2xl flex-col border-l border-white/[0.08] bg-ink-950 shadow-2xl"
+        className="flex h-full w-full max-w-2xl flex-col border-l border-line bg-canvas shadow-2xl"
       >
-        <div className="flex items-center justify-between border-b border-white/[0.07] px-5 py-4">
+        <div className="flex items-center justify-between border-b border-line px-5 py-4">
           <div>
-            <div className="text-sm font-semibold text-mist-50">完整任务详情</div>
-            <div className="num mt-1 text-2xs text-mist-300/60">{active?.missionNo ?? "—"}</div>
+            <div className="text-sm font-semibold text-ink">完整任务详情</div>
+            <div className="num mt-1 text-2xs text-faint">{active?.missionNo ?? "—"}</div>
           </div>
           <button type="button" onClick={onClose} className="btn-ghost px-3 py-1.5 text-xs">关闭</button>
         </div>

@@ -260,17 +260,17 @@ export const MONITORING_STATUS_LABEL: Record<string, { label: string; tone: Stat
 export function toneClasses(tone: StatusMeta["tone"]): string {
   switch (tone) {
     case "ok":
-      return "border-signal-ok/30 bg-signal-ok/10 text-signal-ok";
+      return "border-signal-ok/30 bg-signal-ok-soft text-signal-ok";
     case "info":
-      return "border-signal-info/30 bg-signal-info/10 text-signal-info";
+      return "border-signal-info/30 bg-signal-info-soft text-signal-info";
     case "warn":
-      return "border-signal-warn/30 bg-signal-warn/10 text-signal-warn";
+      return "border-signal-warn/30 bg-signal-warn-soft text-signal-warn";
     case "risk":
-      return "border-signal-risk/30 bg-signal-risk/10 text-signal-risk";
+      return "border-signal-risk/30 bg-signal-risk-soft text-signal-risk";
     case "danger":
-      return "border-signal-danger/30 bg-signal-danger/10 text-signal-danger";
+      return "border-signal-danger/30 bg-signal-danger-soft text-signal-danger";
     default:
-      return "border-white/10 bg-white/[0.04] text-mist-300";
+      return "border-line bg-canvas-alt text-muted";
   }
 }
 
@@ -287,7 +287,7 @@ export function toneDot(tone: StatusMeta["tone"]): string {
     case "danger":
       return "bg-signal-danger";
     default:
-      return "bg-mist-300/60";
+      return "bg-faint";
   }
 }
 

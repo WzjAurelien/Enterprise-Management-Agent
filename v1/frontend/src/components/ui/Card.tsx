@@ -40,11 +40,11 @@ export function SectionHeading({
     <div className={`flex items-end justify-between gap-6 ${className}`}>
       <div className="min-w-0">
         {eyebrow ? <div className="label mb-2">{eyebrow}</div> : null}
-        <h2 className="text-lg font-semibold tracking-tightest text-mist-50 sm:text-xl">
+        <h2 className="text-lg font-semibold tracking-tightest text-ink sm:text-xl">
           {title}
         </h2>
         {description ? (
-          <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-mist-300">
+          <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-muted">
             {description}
           </p>
         ) : null}
@@ -105,13 +105,13 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-white/10 bg-white/[0.015] px-6 py-14 text-center">
-      <div className="flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-white/[0.03]">
-        <span className="h-2 w-2 rounded-full bg-mist-300/50" />
+    <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-line bg-surface-sunken px-6 py-14 text-center">
+      <div className="flex h-10 w-10 items-center justify-center rounded-full border border-line bg-canvas-alt">
+        <span className="h-2 w-2 rounded-full bg-faint" />
       </div>
-      <div className="text-sm font-medium text-mist-100">{title}</div>
+      <div className="text-sm font-medium text-ink">{title}</div>
       {description ? (
-        <p className="max-w-md text-xs leading-relaxed text-mist-300">{description}</p>
+        <p className="max-w-md text-xs leading-relaxed text-muted">{description}</p>
       ) : null}
       {action}
     </div>
@@ -124,9 +124,8 @@ export function LoadingRows({ rows = 3, className = "" }: { rows?: number; class
       {Array.from({ length: rows }).map((_, index) => (
         <div
           key={index}
-          className="relative h-14 overflow-hidden rounded-xl border border-white/[0.05] bg-white/[0.02]"
+          className="relative h-14 overflow-hidden rounded-xl border border-line bg-surface-sunken"
         >
-          <div className="absolute inset-y-0 w-1/3 animate-sweep bg-gradient-to-r from-transparent via-white/[0.06] to-transparent" />
         </div>
       ))}
     </div>
@@ -154,7 +153,7 @@ export function KeyValue({
         <div key={item.label} className="min-w-0">
           <dt className="label mb-1.5">{item.label}</dt>
           <dd
-            className={`truncate text-sm text-mist-100 ${item.mono ? "num" : ""}`}
+            className={`truncate text-sm text-ink ${item.mono ? "num" : ""}`}
             title={typeof item.value === "string" ? item.value : undefined}
           >
             {item.value}

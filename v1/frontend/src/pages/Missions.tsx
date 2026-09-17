@@ -194,12 +194,12 @@ export default function MissionsPage() {
             onClick={() => selectCategory(category.key)}
             className={`min-h-20 rounded-lg border px-4 py-3 text-left transition-colors ${
               source === category.key
-                ? "border-amber-core/40 bg-amber-core/[0.09] text-mist-50"
-                : "border-white/[0.07] bg-white/[0.02] text-mist-300 hover:border-white/[0.15] hover:bg-white/[0.04] hover:text-mist-100"
+                ? "border-accent-line/40 bg-accent/[0.09] text-ink"
+                : "border-line bg-surface-sunken text-muted hover:border-line-strong hover:bg-canvas-alt hover:text-ink"
             }`}
           >
             <span className="block text-sm font-semibold">{category.label}</span>
-            <span className="mt-1 block text-xs leading-relaxed text-mist-300">
+            <span className="mt-1 block text-xs leading-relaxed text-muted">
               {category.description}
             </span>
           </button>
@@ -207,7 +207,7 @@ export default function MissionsPage() {
       </div>
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
-        <span className="mr-1 text-xs text-mist-300">按状态查看</span>
+        <span className="mr-1 text-xs text-muted">按状态查看</span>
         {STATUS_FILTERS.map((filter) => (
           <FilterChip
             key={filter.key || "all"}
@@ -220,11 +220,11 @@ export default function MissionsPage() {
 
       <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]">
         <Panel padded={false} className="min-h-[32rem] overflow-hidden">
-          <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-3.5">
-            <span className="text-sm font-medium text-mist-100">
+          <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
+            <span className="text-sm font-medium text-ink">
               {source === "MONITOR" ? "巡查任务" : source === "USER" ? "用户任务" : "全部任务"}
             </span>
-            <span className="text-xs text-mist-300/70">
+            <span className="text-xs text-muted">
               已加载 {formatNumber(items.length)} 条
             </span>
           </div>
@@ -246,19 +246,19 @@ export default function MissionsPage() {
                       <button
                         type="button"
                         onClick={() => setParams({ mission: item.mission_no }, { replace: true })}
-                        className={`w-full rounded-xl border px-3.5 py-3 text-left transition-all duration-300 ease-silk ${
+                        className={`w-full rounded-xl border px-3.5 py-3 text-left transition-colors duration-200 ${
                           active
-                            ? "border-amber-core/40 bg-amber-core/[0.08]"
-                            : "border-white/[0.06] bg-white/[0.02] hover:border-white/[0.14] hover:bg-white/[0.04]"
+                            ? "border-accent-line/40 bg-accent/[0.08]"
+                            : "border-line bg-surface-sunken hover:border-line-strong hover:bg-canvas-alt"
                         }`}
                       >
                         <span className="flex items-start justify-between gap-3">
-                          <span className="line-clamp-2 min-w-0 text-xs leading-snug text-mist-100">
+                          <span className="line-clamp-2 min-w-0 text-xs leading-snug text-ink">
                             {item.title || "未命名任务"}
                           </span>
                           <span className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${toneDot(meta.tone)}`} />
                         </span>
-                        <span className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-mist-300/70">
+                        <span className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted">
                           <span>{meta.label}</span>
                           <span>·</span>
                           <span>{PRIORITY_META[item.priority].label}优先级</span>
@@ -276,12 +276,12 @@ export default function MissionsPage() {
                 type="button"
                 onClick={() => void loadMore()}
                 disabled={loadingMore}
-                className="mt-3 w-full rounded-xl border border-white/[0.07] bg-white/[0.02] px-3 py-2 text-xs text-mist-200 transition-all hover:border-white/[0.15] hover:bg-white/[0.05] disabled:opacity-50"
+                className="mt-3 w-full rounded-xl border border-line bg-surface-sunken px-3 py-2 text-xs text-ink-soft transition-all hover:border-line-strong hover:bg-canvas-alt disabled:opacity-50"
               >
                 {loadingMore ? "加载中…" : "加载下一页"}
               </button>
             ) : items.length > 0 ? (
-              <p className="mt-3 text-center text-xs text-mist-300/50">
+              <p className="mt-3 text-center text-xs text-muted/50">
                 已显示全部任务
               </p>
             ) : null}
@@ -342,10 +342,10 @@ function FilterChip({
     <button
       type="button"
       onClick={onClick}
-      className={`rounded-full border px-3 py-1.5 text-[11px] transition-all duration-300 ease-silk ${
+      className={`rounded-full border px-3 py-1.5 text-[11px] transition-colors duration-200 ${
         active
-          ? "border-amber-core/45 bg-amber-core/[0.12] text-amber-glow"
-          : "border-white/[0.08] bg-white/[0.02] text-mist-300 hover:border-white/[0.16] hover:text-mist-100"
+          ? "border-accent-line bg-accent/[0.12] text-accent"
+          : "border-line bg-surface-sunken text-muted hover:border-line-strong hover:text-ink"
       }`}
     >
       {label}
@@ -372,11 +372,11 @@ function MissionDetail({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="border-b border-white/[0.06] px-6 py-5">
+      <div className="border-b border-line px-6 py-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <div className="num mb-1.5 text-2xs text-mist-300/70">{mission.mission_no}</div>
-            <h3 className="text-base font-semibold tracking-tight text-mist-50">
+            <div className="num mb-1.5 text-2xs text-muted">{mission.mission_no}</div>
+            <h3 className="text-base font-semibold tracking-tight text-ink">
               {mission.title || "未命名任务"}
             </h3>
           </div>
@@ -393,7 +393,7 @@ function MissionDetail({
           </div>
         </div>
 
-        <p className="mt-3 rounded-xl border border-white/[0.06] bg-white/[0.02] px-4 py-3 text-xs leading-relaxed text-mist-200">
+        <p className="mt-3 rounded-xl border border-line bg-surface-sunken px-4 py-3 text-xs leading-relaxed text-ink-soft">
           {mission.source_text}
         </p>
 
@@ -425,7 +425,7 @@ function MissionDetail({
             {mission.constraints.map((constraint) => (
               <span
                 key={constraint.key}
-                className="chip border-white/10 bg-white/[0.03] text-mist-300"
+                className="chip border-line bg-canvas-alt text-muted"
                 title={constraint.description}
               >
                 {constraint.constraint_type} · {constraint.key}

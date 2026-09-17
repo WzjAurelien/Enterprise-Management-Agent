@@ -4,10 +4,7 @@
 
 @layer base {
   :root {
-    color-scheme: dark;
-    --edge: rgba(255, 255, 255, 0.07);
-    --edge-strong: rgba(255, 255, 255, 0.13);
-    --panel: rgba(255, 255, 255, 0.024);
+    color-scheme: light;
   }
 
   * {
@@ -21,19 +18,28 @@
   }
 
   body {
-    @apply bg-ink-950 text-mist-100 font-sans antialiased;
+    @apply bg-canvas text-ink font-sans antialiased;
     margin: 0;
     overflow-x: hidden;
-    font-feature-settings: "tnum" 1, "cv11" 1;
+    font-feature-settings: "tnum" 1;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* 标题字重收紧、字号层级拉开来承担信息层级，而不是靠颜色和阴影 */
+  h1,
+  h2,
+  h3 {
+    @apply text-ink;
+    letter-spacing: -0.015em;
   }
 
   ::selection {
-    background: rgba(245, 158, 11, 0.28);
+    background: rgba(194, 112, 58, 0.16);
   }
 
   ::-webkit-scrollbar {
-    width: 9px;
-    height: 9px;
+    width: 10px;
+    height: 10px;
   }
 
   ::-webkit-scrollbar-track {
@@ -41,93 +47,78 @@
   }
 
   ::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.1);
+    background: rgba(28, 26, 23, 0.14);
+    border: 3px solid transparent;
+    background-clip: content-box;
     border-radius: 9999px;
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.18);
+    background: rgba(28, 26, 23, 0.26);
+    background-clip: content-box;
   }
 }
 
 @layer components {
-  /* 玻璃质感面板：极简风格下靠 1px 描边和极低对比底色分层，而不是阴影堆叠 */
+  /* 卡片：米白底上靠底色提亮 + 1px 分隔线分层，不用阴影与模糊 */
   .panel {
-    @apply relative rounded-2xl border border-white/[0.07] bg-white/[0.022] backdrop-blur-xl;
+    @apply relative rounded-2xl border border-line bg-surface;
   }
 
   .panel-hover {
-    @apply transition-all duration-500 ease-silk hover:border-white/[0.14] hover:bg-white/[0.045];
+    @apply transition-colors duration-200 hover:border-line-strong;
+  }
+
+  .panel-sunken {
+    @apply relative rounded-2xl border border-line bg-surface-sunken;
   }
 
   .hairline {
-    @apply h-px w-full bg-gradient-to-r from-transparent via-white/10 to-transparent;
+    @apply h-px w-full bg-line;
   }
 
+  /* 标签：小字号 + 字距，取代原来的等宽大写字与发光效果 */
   .label {
-    @apply font-mono text-2xs uppercase tracking-[0.18em] text-mist-300/70;
+    @apply text-2xs font-medium uppercase tracking-[0.08em] text-faint;
   }
 
   .num {
-    @apply font-mono tabular-nums;
+    @apply tabular-nums;
   }
 
   .btn {
-    @apply inline-flex select-none items-center justify-center gap-2 rounded-xl border px-4 py-2
-      text-sm font-medium transition-all duration-300 ease-silk disabled:cursor-not-allowed
-      disabled:opacity-40;
+    @apply inline-flex select-none items-center justify-center gap-1.5 rounded-xl border px-3.5 py-2
+      text-sm font-medium transition-colors duration-200 disabled:cursor-not-allowed
+      disabled:opacity-45;
   }
 
   .btn-primary {
-    @apply btn border-amber-core/40 bg-amber-core/15 text-amber-glow
-      hover:border-amber-core/70 hover:bg-amber-core/25 hover:shadow-[0_0_28px_-6px_rgba(245,158,11,0.55)];
+    @apply btn border-accent bg-accent text-white hover:border-accent-deep hover:bg-accent-deep;
   }
 
   .btn-ghost {
-    @apply btn border-white/10 bg-white/[0.03] text-mist-200 hover:border-white/20 hover:bg-white/[0.07] hover:text-mist-50;
+    @apply btn border-line bg-surface text-ink-soft hover:border-line-strong hover:bg-canvas-alt;
   }
 
   .chip {
-    @apply inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-2xs
-      uppercase tracking-[0.12em];
+    @apply inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-2xs font-medium;
   }
 
   .field {
-    @apply w-full resize-none rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3.5 text-sm
-      text-mist-100 placeholder:text-mist-300/50 outline-none transition-all duration-300
-      focus:border-amber-core/50 focus:bg-white/[0.055] focus:shadow-[0_0_0_4px_rgba(245,158,11,0.08)];
+    @apply w-full resize-none rounded-xl border border-line bg-surface px-3.5 py-3 text-sm
+      text-ink placeholder:text-faint outline-none transition-colors duration-200
+      focus:border-accent-line focus:ring-2 focus:ring-accent/10;
   }
 
-  /* 页面级渐隐进场，避免路由切换时的生硬跳变 */
-  .page-enter {
-    animation: fade-rise 0.66s cubic-bezier(0.22, 1, 0.36, 1) both;
+  /* 表格与列表的分隔线统一 */
+  .divide-line {
+    @apply divide-y divide-line;
   }
 }
 
 @layer utilities {
   .text-balance {
     text-wrap: balance;
-  }
-
-  .grid-veil {
-    background-image:
-      linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
-      linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
-    background-size: 72px 72px;
-  }
-
-  .glow-amber {
-    box-shadow:
-      0 0 0 1px rgba(245, 158, 11, 0.22),
-      0 0 44px -12px rgba(245, 158, 11, 0.5);
-  }
-
-  .mask-fade-b {
-    mask-image: linear-gradient(to bottom, black 72%, transparent 100%);
-  }
-
-  .mask-fade-x {
-    mask-image: linear-gradient(to right, transparent, black 8%, black 92%, transparent);
   }
 }
 

@@ -21,10 +21,10 @@ function RouteErrorPage() {
       : "页面数据或组件出现异常。";
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-ink-950 px-5 text-mist-100">
-      <section className="w-full max-w-lg border-y border-white/[0.08] py-8">
-        <h1 className="text-xl font-semibold text-mist-50">页面加载失败</h1>
-        <p className="mt-3 text-sm leading-relaxed text-mist-300">{message}</p>
+    <main className="flex min-h-screen items-center justify-center bg-canvas px-5 text-ink">
+      <section className="w-full max-w-lg border-y border-line py-8">
+        <h1 className="text-xl font-semibold text-ink">页面加载失败</h1>
+        <p className="mt-3 text-sm leading-relaxed text-muted">{message}</p>
         <div className="mt-6 flex flex-wrap gap-2">
           <button type="button" className="btn-primary px-4 py-2 text-sm" onClick={() => window.location.reload()}>
             重新加载

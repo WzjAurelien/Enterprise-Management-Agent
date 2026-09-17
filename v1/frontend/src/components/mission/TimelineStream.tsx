@@ -113,8 +113,8 @@ export function TimelineStream({
           >
             <div className="mb-2.5 flex items-center gap-2 pl-7">
               <span className="label">{group.label}</span>
-              <span className="h-px flex-1 bg-white/[0.05]" />
-              <span className="num text-2xs text-mist-300/60">{group.events.length}</span>
+              <span className="h-px flex-1 bg-canvas-alt" />
+              <span className="num text-2xs text-faint">{group.events.length}</span>
             </div>
             <div className="space-y-2">
               {group.events.map((event, index) => {
@@ -134,13 +134,13 @@ export function TimelineStream({
                     className="relative pl-7"
                   >
                     <span
-                      className={`absolute left-[4px] top-[14px] h-2.5 w-2.5 rounded-full ring-4 ring-ink-950 ${toneDot(tone)}`}
+                      className={`absolute left-[4px] top-[14px] h-2.5 w-2.5 rounded-full ring-4 ring-canvas ${toneDot(tone)}`}
                     />
                     <div
-                      className={`rounded-xl border transition-all duration-400 ease-silk ${
+                      className={`rounded-xl border transition-colors duration-200 ${
                         isOpen
-                          ? "border-white/[0.14] bg-white/[0.045]"
-                          : "border-white/[0.06] bg-white/[0.02] hover:border-white/[0.12] hover:bg-white/[0.035]"
+                          ? "border-line-strong bg-canvas-alt"
+                          : "border-line bg-surface-sunken hover:border-line-strong hover:bg-canvas-alt"
                       }`}
                     >
                       <button
@@ -150,22 +150,22 @@ export function TimelineStream({
                       >
                         <span className="min-w-0">
                           <span className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm text-mist-100">{event.title}</span>
+                            <span className="text-sm text-ink">{event.title}</span>
                             <ToneChip
                               label={EVENT_TYPE_LABEL[event.event_type] ?? event.event_type}
                               tone={tone}
                             />
                           </span>
-                          <span className="mt-1 block text-xs text-mist-300/85">
+                          <span className="mt-1 block text-xs text-muted/85">
                             {summaryLine(event)}
                           </span>
                         </span>
                         <span className="shrink-0 text-right">
-                          <span className="num block text-2xs text-mist-300/70">
+                          <span className="num block text-2xs text-muted">
                             {formatDateTime(event.occurred_at)}
                           </span>
                           {eventStatusLabel(event) ? (
-                            <span className="mt-1 block font-mono text-2xs uppercase tracking-[0.12em] text-mist-300/60">
+                            <span className="mt-1 block text-2xs font-medium uppercase tracking-[0.08em] text-faint">
                               {eventStatusLabel(event)}
                             </span>
                           ) : null}
@@ -180,7 +180,7 @@ export function TimelineStream({
                             transition={{ duration: 0.32, ease: EASE }}
                             className="overflow-hidden"
                           >
-                            <div className="border-t border-white/[0.06] px-3.5 py-3">{details}</div>
+                            <div className="border-t border-line px-3.5 py-3">{details}</div>
                           </motion.div>
                         ) : null}
                       </AnimatePresence>
@@ -313,10 +313,10 @@ function renderDetails(
             .filter((key) => key !== "swap")
             .map((key) => (
               <div key={key} className="min-w-0">
-                <dt className="text-xs text-mist-300/70">
+                <dt className="text-xs text-muted">
                   {DETAIL_LABEL[key] ?? key}
                 </dt>
-                <dd className="mt-0.5 truncate text-xs text-mist-100" title={String(details[key])}>
+                <dd className="mt-0.5 truncate text-xs text-ink" title={String(details[key])}>
                   {key === "model_latency_ms" || key === "duration_ms"
                     ? formatDuration(Number(details[key]))
                     : key === "tool_name"
@@ -331,13 +331,13 @@ function renderDetails(
       ) : null}
 
       {typeof details.summary === "string" && event.event_type === "PLAN_CREATED" ? (
-        <p className="rounded-lg border border-white/[0.06] bg-ink-900/50 px-3 py-2.5 text-xs leading-relaxed text-mist-200">
+        <p className="rounded-lg border border-line bg-surface-sunken px-3 py-2.5 text-xs leading-relaxed text-ink-soft">
           {details.summary}
         </p>
       ) : null}
 
       {typeof details.decision_reason === "string" ? (
-        <p className="rounded-lg border border-white/[0.06] bg-ink-900/50 px-3 py-2.5 text-xs leading-relaxed text-mist-200">
+        <p className="rounded-lg border border-line bg-surface-sunken px-3 py-2.5 text-xs leading-relaxed text-ink-soft">
           {details.decision_reason}
         </p>
       ) : null}

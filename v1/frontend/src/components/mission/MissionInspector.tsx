@@ -53,7 +53,7 @@ export function MissionInspector({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="relative flex gap-1 border-b border-white/[0.07] px-3 pt-3">
+      <div className="relative flex gap-1 border-b border-line px-3 pt-3">
         {TABS.map((item) => {
           const active = tab === item.key;
           return (
@@ -62,14 +62,14 @@ export function MissionInspector({
               type="button"
               onClick={() => setTab(item.key)}
               className={`relative rounded-lg px-3 py-2 text-xs transition-colors duration-300 ${
-                active ? "text-mist-50" : "text-mist-300 hover:text-mist-100"
+                active ? "text-ink" : "text-muted hover:text-ink"
               }`}
             >
               {item.label}
               {active ? (
                 <motion.span
                   layoutId="inspector-tab"
-                  className="absolute inset-x-2 -bottom-[1px] h-[2px] rounded-full bg-amber-core"
+                  className="absolute inset-x-2 -bottom-[1px] h-[2px] rounded-full bg-accent"
                   transition={{ duration: 0.36, ease: EASE }}
                 />
               ) : null}
@@ -145,9 +145,9 @@ function LivePlanView({ timeline }: { timeline: MissionTimelineResponse }) {
 
   return (
     <div className="space-y-4">
-      <div className="rounded-xl border border-amber-core/20 bg-amber-core/[0.045] p-4">
-        <div className="text-sm font-semibold text-mist-50">调查计划</div>
-        <p className="mt-2 text-sm leading-relaxed text-mist-200">
+      <div className="rounded-xl border border-accent-line/20 bg-accent/[0.045] p-4">
+        <div className="text-sm font-semibold text-ink">调查计划</div>
+        <p className="mt-2 text-sm leading-relaxed text-ink-soft">
           {String(planEvent.details.summary ?? "计划已生成，正在等待执行。")}
         </p>
       </div>
@@ -155,14 +155,14 @@ function LivePlanView({ timeline }: { timeline: MissionTimelineResponse }) {
         {steps.map((step, index) => (
           <div
             key={step.event_id}
-            className="flex items-start gap-3 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3.5"
+            className="flex items-start gap-3 rounded-xl border border-line bg-surface-sunken p-3.5"
           >
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-white/10 text-xs text-mist-300">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-line text-xs text-muted">
               {index + 1}
             </span>
             <div className="min-w-0 flex-1">
-              <div className="text-sm font-medium text-mist-100">{step.title}</div>
-              <div className="mt-1 text-xs text-mist-300">
+              <div className="text-sm font-medium text-ink">{step.title}</div>
+              <div className="mt-1 text-xs text-muted">
                 {statusLabel[String(step.status ?? "READY")] ?? String(step.status ?? "待执行")}
                 {step.details.tool_name
                   ? ` · ${TOOL_LABEL[String(step.details.tool_name)] ?? String(step.details.tool_name)}`
@@ -172,7 +172,7 @@ function LivePlanView({ timeline }: { timeline: MissionTimelineResponse }) {
           </div>
         ))}
       </div>
-      <p className="text-sm leading-relaxed text-mist-300">
+      <p className="text-sm leading-relaxed text-muted">
         计划会持续保留；Agent 进入查询、校验和方案阶段后仍可在这里查看。
       </p>
     </div>
@@ -183,7 +183,7 @@ function PlanView({ result }: { result: AgentInvestigationResult }) {
   const plan = result.plan;
   return (
     <div className="space-y-5">
-      <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-4">
+      <div className="rounded-xl border border-line bg-surface-sunken p-4">
         <div className="mb-2 flex items-center justify-between">
           <span className="label">Plan v{result.plan_version}</span>
           <ToneChip
@@ -191,9 +191,9 @@ function PlanView({ result }: { result: AgentInvestigationResult }) {
             tone={plan.change_reason ? "warn" : "idle"}
           />
         </div>
-        <p className="text-xs leading-relaxed text-mist-200">{plan.summary}</p>
+        <p className="text-xs leading-relaxed text-ink-soft">{plan.summary}</p>
         {plan.change_reason ? (
-          <p className="mt-3 rounded-lg border border-signal-warn/20 bg-signal-warn/[0.06] px-3 py-2.5 text-xs leading-relaxed text-signal-warn/90">
+          <p className="mt-3 rounded-lg border border-signal-warn/20 bg-signal-warn-soft px-3 py-2.5 text-xs leading-relaxed text-signal-warn">
             变更原因：{plan.change_reason}
           </p>
         ) : null}
@@ -206,33 +206,33 @@ function PlanView({ result }: { result: AgentInvestigationResult }) {
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.4, ease: EASE, delay: Math.min(index * 0.04, 0.3) }}
-            className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3.5"
+            className="rounded-xl border border-line bg-surface-sunken p-3.5"
           >
             <div className="flex items-start justify-between gap-3">
               <span className="flex min-w-0 items-center gap-2">
-                <span className="num flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-white/10 bg-white/[0.04] text-[10px] text-mist-300">
+                <span className="num flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-line bg-canvas-alt text-[10px] text-muted">
                   {index + 1}
                 </span>
-                <span className="truncate text-sm text-mist-100">{step.title}</span>
+                <span className="truncate text-sm text-ink">{step.title}</span>
               </span>
               <ToneChip
                 label={STEP_TYPE_LABEL[step.step_type] ?? step.step_type}
                 tone={step.step_type === "APPROVE" ? "risk" : step.step_type === "VERIFY" ? "ok" : "idle"}
               />
             </div>
-            <p className="mt-2 pl-7 text-xs leading-relaxed text-mist-300">{step.description}</p>
+            <p className="mt-2 pl-7 text-xs leading-relaxed text-muted">{step.description}</p>
             <div className="mt-2.5 flex flex-wrap items-center gap-2 pl-7">
               {step.tool_name ? (
-                <span className="chip border-white/10 bg-white/[0.03] text-mist-200">
+                <span className="chip border-line bg-canvas-alt text-ink-soft">
                   {TOOL_LABEL[step.tool_name] ?? step.tool_name}
                 </span>
               ) : null}
               {step.depends_on.length ? (
-                <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-mist-300/70">
+                <span className="text-2xs font-medium uppercase tracking-[0.08em] text-muted">
                   depends_on: {step.depends_on.join(", ")}
                 </span>
               ) : (
-                <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-mist-300/70">
+                <span className="text-2xs font-medium uppercase tracking-[0.08em] text-muted">
                   无前置依赖
                 </span>
               )}
@@ -259,27 +259,27 @@ function FindingsView({
   const { validation, answer } = result;
   return (
     <div className="space-y-5">
-      <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-4">
+      <div className="rounded-xl border border-line bg-surface-sunken p-4">
         <div className="flex items-center justify-between">
           <span className="label">Evidence Coverage</span>
           <span className="num text-sm text-signal-ok">
             {formatPercent(validation.evidence_coverage, 0)}
           </span>
         </div>
-        <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+        <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-canvas-alt">
           <motion.div
             initial={{ width: 0 }}
             animate={{ width: `${validation.evidence_coverage * 100}%` }}
             transition={{ duration: 1, ease: EASE }}
-            className="h-full rounded-full bg-gradient-to-r from-amber-core to-signal-ok"
+            className="h-full rounded-full bg-gradient-to-r from-accent to-signal-ok"
           />
         </div>
-        <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-xs text-mist-300">
+        <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-xs text-muted">
           <span>
-            有证据结论 <span className="num text-mist-100">{validation.supported_claims}</span>
+            有证据结论 <span className="num text-ink">{validation.supported_claims}</span>
           </span>
           <span>
-            关键结论 <span className="num text-mist-100">{validation.total_claims}</span>
+            关键结论 <span className="num text-ink">{validation.total_claims}</span>
           </span>
           <span>
             校验结果{" "}
@@ -290,7 +290,7 @@ function FindingsView({
         </div>
       </div>
 
-      <p className="rounded-xl border border-white/[0.07] bg-ink-900/40 p-4 text-sm leading-relaxed text-mist-100">
+      <p className="rounded-xl border border-line bg-surface-sunken p-4 text-sm leading-relaxed text-ink">
         {answer.summary}
       </p>
 
@@ -303,7 +303,7 @@ function FindingsView({
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.4, ease: EASE, delay: Math.min(index * 0.05, 0.3) }}
-              className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-4"
+              className="rounded-xl border border-line bg-surface-sunken p-4"
             >
               <div className="mb-3 flex flex-wrap items-center gap-2">
                 <ToneChip label={DOMAIN_LABEL[finding.domain] ?? finding.domain} tone="info" />
@@ -312,24 +312,24 @@ function FindingsView({
                     key={evidenceNo}
                     type="button"
                     onClick={() => onOpenEvidence?.(evidenceNo)}
-                    className="num chip border-amber-core/25 bg-amber-core/[0.08] text-amber-glow transition-all duration-300 hover:border-amber-core/50 hover:bg-amber-core/20"
+                    className="num chip border-accent-line/25 bg-accent/[0.08] text-accent transition-colors duration-200 hover:border-accent-line/50 hover:bg-accent/20"
                   >
                     {evidenceNo}
                   </button>
                 ))}
               </div>
-              <h4 className="text-base font-semibold leading-relaxed text-mist-50">
+              <h4 className="text-base font-semibold leading-relaxed text-ink">
                 {presentation.title}
               </h4>
-              <p className="mt-1.5 text-sm leading-relaxed text-mist-200">
+              <p className="mt-1.5 text-sm leading-relaxed text-ink-soft">
                 {presentation.description}
               </p>
               <p className="mt-2 text-sm font-medium text-signal-risk">
                 {presentation.severity}
                 {presentation.metric ? ` · ${presentation.metric}` : ""}
               </p>
-              <p className="mt-3 text-sm leading-relaxed text-mist-300">
-                <span className="font-semibold text-mist-100">建议：</span>
+              <p className="mt-3 text-sm leading-relaxed text-muted">
+                <span className="font-semibold text-ink">建议：</span>
                 {finding.recommended_action}
               </p>
             </motion.div>
@@ -338,9 +338,9 @@ function FindingsView({
       </div>
 
       {answer.data_gaps.length ? (
-        <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-4">
+        <div className="rounded-xl border border-line bg-surface-sunken p-4">
           <div className="label mb-2">数据缺口</div>
-          <ul className="space-y-1.5 text-xs leading-relaxed text-mist-300">
+          <ul className="space-y-1.5 text-xs leading-relaxed text-muted">
             {answer.data_gaps.map((gap) => (
               <li key={gap} className="flex gap-2">
                 <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-signal-warn/70" />
@@ -352,9 +352,9 @@ function FindingsView({
       ) : null}
 
       {answer.next_questions.length ? (
-        <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-4">
+        <div className="rounded-xl border border-line bg-surface-sunken p-4">
           <div className="label mb-2">建议追问</div>
-          <ul className="space-y-1.5 text-xs leading-relaxed text-mist-300">
+          <ul className="space-y-1.5 text-xs leading-relaxed text-muted">
             {answer.next_questions.map((question) => (
               <li key={question} className="flex gap-2">
                 <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-signal-info/70" />
@@ -382,22 +382,22 @@ function SolutionsView({
     if (result.solution_portfolio_error) {
       return (
         <div className="space-y-3">
-          <div className="rounded-xl border border-signal-warn/25 bg-signal-warn/[0.06] p-4">
+          <div className="rounded-xl border border-signal-warn/40 bg-signal-warn-soft p-4">
             <div className="mb-2">
               <ToneChip label="方案生成已降级" tone="warn" />
             </div>
-            <p className="text-xs leading-relaxed text-signal-warn/90">
+            <p className="text-xs leading-relaxed text-signal-warn">
               调查本身已完成，证据与发现可正常使用；但生成候选方案的最后一次模型调用未通过校验，
               因此本次没有方案组合与风险清单。这属于可恢复的局部失败，不是调查失败。
             </p>
-            <pre className="mt-3 max-h-32 overflow-auto whitespace-pre-wrap rounded-lg border border-white/[0.07] bg-ink-950/70 px-3 py-2.5 font-mono text-[10px] leading-relaxed text-mist-300">
+            <pre className="mt-3 max-h-32 overflow-auto whitespace-pre-wrap rounded-lg border border-line bg-surface-sunken px-3 py-2.5 font-mono text-[10px] leading-relaxed text-muted">
               {result.solution_portfolio_error}
             </pre>
-            <p className="mt-2 text-[11px] leading-relaxed text-mist-300">
+            <p className="mt-2 text-[11px] leading-relaxed text-muted">
               可重新运行调查再试一次；失败原因已记录在审计时间线中。
             </p>
           </div>
-          <p className="text-[11px] leading-relaxed text-mist-300/80">
+          <p className="text-[11px] leading-relaxed text-muted/80">
             「证据发现」中的事实结论不受影响——它们由执行器直接依据工具结果生成，
             不依赖这一步模型输出。
           </p>
@@ -424,17 +424,17 @@ function SolutionsView({
       {result.solution_portfolio_error ? (
         <div className="mb-5 border-l-2 border-signal-warn bg-signal-warn/[0.05] px-4 py-3.5">
           <div className="mb-2"><ToneChip label="确定性备选方案" tone="warn" /></div>
-          <p className="text-sm leading-relaxed text-signal-warn/90">
+          <p className="text-sm leading-relaxed text-signal-warn">
             模型方案格式未通过校验，以下方案由系统直接依据证据生成，已列明负责人、时限和完成标准，且不会自动执行。
           </p>
         </div>
       ) : null}
-      <div className="border-b border-amber-core/25 bg-amber-core/[0.055] px-4 py-4">
-        <div className="text-xs font-semibold text-amber-glow">建议采用</div>
-        <h3 className="mt-1 text-lg font-bold leading-snug text-mist-50">
+      <div className="border-b border-accent-line/25 bg-accent/[0.055] px-4 py-4">
+        <div className="text-xs font-semibold text-accent">建议采用</div>
+        <h3 className="mt-1 text-lg font-bold leading-snug text-ink">
           {recommendedCandidate?.title ?? "推荐处理方案"}
         </h3>
-        <p className="mt-2 text-sm leading-relaxed text-mist-200">
+        <p className="mt-2 text-sm leading-relaxed text-ink-soft">
           {portfolio.recommendation_reason}
         </p>
       </div>
@@ -445,10 +445,10 @@ function SolutionsView({
         return (
           <section
             key={candidate.solution_key}
-            className="border-b border-white/[0.08] px-1 py-6 last:border-b-0"
+            className="border-b border-line px-1 py-6 last:border-b-0"
           >
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-mist-300">
+              <span className="text-xs font-semibold text-muted">
                 {recommended ? "主方案" : `备选方案 ${index}`}
               </span>
               {risk ? (
@@ -458,47 +458,47 @@ function SolutionsView({
                 />
               ) : null}
             </div>
-            <h4 className="mt-2 text-base font-bold leading-snug text-mist-50">{candidate.title}</h4>
-            <p className="mt-2 text-sm leading-relaxed text-mist-300">{candidate.summary}</p>
+            <h4 className="mt-2 text-base font-bold leading-snug text-ink">{candidate.title}</h4>
+            <p className="mt-2 text-sm leading-relaxed text-muted">{candidate.summary}</p>
 
             <div className="mt-5">
-              <h5 className="text-sm font-semibold text-mist-100">执行步骤</h5>
+              <h5 className="text-sm font-semibold text-ink">执行步骤</h5>
               <ol className="mt-3 space-y-5">
                 {candidate.actions.map((action, actionIndex) => (
                   <li key={`${action.title}-${actionIndex}`} className="border-l-2 border-white/[0.1] pl-4">
                     <div className="flex items-start gap-3">
-                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/[0.07] text-xs font-semibold text-mist-100">
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-canvas-alt text-xs font-semibold text-ink">
                         {actionIndex + 1}
                       </span>
                       <div className="min-w-0">
-                        <div className="text-xs text-mist-300">
+                        <div className="text-xs text-muted">
                           {ACTION_TYPE_LABEL[action.action_type] ?? "业务处理草案"}
                         </div>
-                        <h6 className="mt-1 text-sm font-semibold leading-relaxed text-mist-50">
+                        <h6 className="mt-1 text-sm font-semibold leading-relaxed text-ink">
                           {action.title}
                         </h6>
                       </div>
                     </div>
-                    <p className="mt-2 text-sm leading-relaxed text-mist-200">
+                    <p className="mt-2 text-sm leading-relaxed text-ink-soft">
                       {action.description}
                     </p>
                     <dl className="mt-3 grid gap-x-5 gap-y-2 text-xs sm:grid-cols-2">
                       <div>
-                        <dt className="text-mist-300">负责人</dt>
-                        <dd className="mt-0.5 text-mist-100">{action.owner_role || "待负责人确认"}</dd>
+                        <dt className="text-muted">负责人</dt>
+                        <dd className="mt-0.5 text-ink">{action.owner_role || "待负责人确认"}</dd>
                       </div>
                       <div>
-                        <dt className="text-mist-300">完成时限</dt>
-                        <dd className="mt-0.5 text-mist-100">{action.time_window || "待负责人确认"}</dd>
+                        <dt className="text-muted">完成时限</dt>
+                        <dd className="mt-0.5 text-ink">{action.time_window || "待负责人确认"}</dd>
                       </div>
                       <div className="sm:col-span-2">
-                        <dt className="text-mist-300">完成标准</dt>
-                        <dd className="mt-0.5 leading-relaxed text-mist-100">
+                        <dt className="text-muted">完成标准</dt>
+                        <dd className="mt-0.5 leading-relaxed text-ink">
                           {action.completion_criteria || "需形成可复核的处理记录并完成内部确认"}
                         </dd>
                       </div>
                       <div className="sm:col-span-2">
-                        <dt className="text-mist-300">预期结果</dt>
+                        <dt className="text-muted">预期结果</dt>
                         <dd className="mt-0.5 leading-relaxed text-signal-ok/90">
                           {action.expected_effect}
                         </dd>
@@ -510,7 +510,7 @@ function SolutionsView({
                         key={evidenceNo}
                         type="button"
                         onClick={() => onOpenEvidence?.(evidenceNo)}
-                        className="num font-mono text-[10px] text-amber-glow/80 underline-offset-2 hover:underline"
+                        className="num font-mono text-[10px] text-accent/80 underline-offset-2 hover:underline"
                       >
                         {evidenceNo}
                       </button>
@@ -521,7 +521,7 @@ function SolutionsView({
               </ol>
             </div>
 
-            <div className="mt-5 grid gap-4 border-t border-white/[0.07] pt-4 sm:grid-cols-2">
+            <div className="mt-5 grid gap-4 border-t border-line pt-4 sm:grid-cols-2">
               <Bullets title="优势" items={candidate.advantages} tone="ok" />
               <Bullets title="代价与限制" items={candidate.tradeoffs} tone="warn" />
             </div>
@@ -557,7 +557,7 @@ function RiskView({ result }: { result: AgentInvestigationResult }) {
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.42, ease: EASE, delay: Math.min(index * 0.06, 0.3) }}
-            className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-4"
+            className="rounded-xl border border-line bg-surface-sunken p-4"
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2">
@@ -566,9 +566,9 @@ function RiskView({ result }: { result: AgentInvestigationResult }) {
                   label={DECISION_LABEL[assessment.decision] ?? assessment.decision}
                   tone={meta.tone}
                 />
-                <span className="num text-2xs text-mist-300/70">{assessment.solution_key}</span>
+                <span className="num text-2xs text-muted">{assessment.solution_key}</span>
               </div>
-              <span className="num text-sm text-mist-50">
+              <span className="num text-sm text-ink">
                 R = {formatDecimal(assessment.risk_score)}
               </span>
             </div>
@@ -576,11 +576,11 @@ function RiskView({ result }: { result: AgentInvestigationResult }) {
             <div className="mt-3 grid gap-x-5 gap-y-2.5 sm:grid-cols-2">
               {factors.map((factor) => (
                 <div key={factor.label}>
-                  <div className="mb-1 flex items-center justify-between text-[11px] text-mist-300">
+                  <div className="mb-1 flex items-center justify-between text-[11px] text-muted">
                     <span>{factor.label}</span>
                     <span className="num">{formatDecimal(factor.value)}</span>
                   </div>
-                  <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.07]">
+                  <div className="h-1 w-full overflow-hidden rounded-full bg-canvas-alt">
                     <motion.div
                       initial={{ width: 0 }}
                       animate={{ width: `${Math.min(factor.value, 1) * 100}%` }}
@@ -598,7 +598,7 @@ function RiskView({ result }: { result: AgentInvestigationResult }) {
               ))}
             </div>
 
-            <p className="mt-3 text-xs leading-relaxed text-mist-200">
+            <p className="mt-3 text-xs leading-relaxed text-ink-soft">
               {assessment.decision_reason}
             </p>
 
@@ -606,7 +606,7 @@ function RiskView({ result }: { result: AgentInvestigationResult }) {
               {assessment.matched_rules.map((rule) => (
                 <span
                   key={rule}
-                  className="chip border-white/10 bg-white/[0.03] font-mono text-[10px] text-mist-300"
+                  className="chip border-line bg-canvas-alt font-mono text-[10px] text-muted"
                 >
                   {rule}
                 </span>
@@ -616,9 +616,9 @@ function RiskView({ result }: { result: AgentInvestigationResult }) {
         );
       })}
 
-      <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-4">
+      <div className="rounded-xl border border-line bg-surface-sunken p-4">
         <div className="label mb-2">门控规则</div>
-        <p className="text-xs leading-relaxed text-mist-300">
+        <p className="text-xs leading-relaxed text-muted">
           R = w1×金额影响 + w2×不可逆性 + w3×权限敏感度 + w4×(1−数据置信度)。
           硬性权限规则优先于风险分数，L0 自动读取、L1 生成草稿、L2 单人审批、L3 多人审批或禁止自动执行。
         </p>
@@ -640,7 +640,7 @@ function Bullets({
   return (
     <div>
       <div className="label mb-2">{title}</div>
-      <ul className="space-y-1.5 text-[11px] leading-relaxed text-mist-300">
+      <ul className="space-y-1.5 text-[11px] leading-relaxed text-muted">
         {items.map((item) => (
           <li key={item} className="flex gap-2">
             <span className={`mt-1.5 h-1 w-1 shrink-0 rounded-full ${dot}`} />
@@ -654,9 +654,9 @@ function Bullets({
 
 function Meta({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3.5">
+    <div className="rounded-xl border border-line bg-surface-sunken p-3.5">
       <div className="label mb-1.5">{label}</div>
-      <p className="text-xs leading-relaxed text-mist-200">{value}</p>
+      <p className="text-xs leading-relaxed text-ink-soft">{value}</p>
     </div>
   );
 }
@@ -669,7 +669,7 @@ export function RunSummaryStrip({
   durationMs?: number;
 }) {
   return (
-    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-white/[0.07] bg-white/[0.02] sm:grid-cols-4">
+    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-surface-sunken sm:grid-cols-4">
       <Cell label="计划版本" value={`v${result.plan_version}`} />
       <Cell label="证据覆盖率" value={formatPercent(result.validation.evidence_coverage, 0)} />
       <Cell label="工具观测" value={formatNumber(result.observations.length)} />
@@ -682,7 +682,7 @@ function Cell({ label, value }: { label: string; value: string }) {
   return (
     <div className="px-3.5 py-3">
       <div className="label mb-1">{label}</div>
-      <div className="num text-sm text-mist-100">{value}</div>
+      <div className="num text-sm text-ink">{value}</div>
     </div>
   );
 }

@@ -117,30 +117,9 @@ export function CountUp({
   );
 }
 
-/** 顶部/底部渐隐遮罩，用于滚动区域的柔和边界。 */
-export function EdgeFade({ position = "bottom" }: { position?: "bottom" | "top" }) {
-  return (
-    <div
-      aria-hidden
-      className={`pointer-events-none absolute inset-x-0 ${
-        position === "bottom" ? "bottom-0" : "top-0"
-      } h-16 ${
-        position === "bottom"
-          ? "bg-gradient-to-t from-ink-950 to-transparent"
-          : "bg-gradient-to-b from-ink-950 to-transparent"
-      }`}
-    />
-  );
-}
-
-/** 运行中状态的呼吸光点。 */
+/** 运行中状态的标记点：静态圆点，不做脉冲动画。 */
 export function LiveDot({ tone = "info" }: { tone?: "info" | "ok" | "risk" }) {
   const color =
     tone === "ok" ? "bg-signal-ok" : tone === "risk" ? "bg-signal-risk" : "bg-signal-info";
-  return (
-    <span className="relative inline-flex h-2 w-2 shrink-0">
-      <span className={`absolute inset-0 rounded-full ${color} opacity-60 animate-pulse-ring`} />
-      <span className={`relative h-2 w-2 rounded-full ${color}`} />
-    </span>
-  );
+  return <span className={`inline-flex h-1.5 w-1.5 shrink-0 rounded-full ${color}`} />;
 }

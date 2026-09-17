@@ -40,8 +40,8 @@ export default defineConfig({
     chunkSizeWarningLimit: 1600,
     rollupOptions: {
       output: {
+        // 极简风格下不再使用三维场景，只保留动效库的独立分包
         manualChunks: {
-          three: ["three", "@react-three/fiber", "@react-three/drei"],
           motion: ["framer-motion"],
         },
       },
