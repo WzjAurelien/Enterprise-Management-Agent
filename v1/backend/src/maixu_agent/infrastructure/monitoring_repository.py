@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime
 
 from sqlalchemy import Engine, text
 
@@ -89,7 +89,7 @@ class MonitoringRepository:
             )
 
     def mark_running(self) -> int:
-        started_at = datetime.now(timezone.utc)
+        started_at = datetime.now()
         with self.engine.begin() as connection:
             connection.execute(
                 text(
@@ -122,7 +122,7 @@ class MonitoringRepository:
     def mark_completed(
         self, monitoring_run_id: int, outcome: MonitoringRunResult
     ) -> None:
-        completed_at = datetime.now(timezone.utc)
+        completed_at = datetime.now()
         skipped = outcome.status in {
             MonitoringRunStatus.SKIPPED_NO_ANOMALIES,
             MonitoringRunStatus.SKIPPED_UNCHANGED,
@@ -176,7 +176,7 @@ class MonitoringRepository:
             )
 
     def mark_failed(self, monitoring_run_id: int, error: Exception) -> None:
-        completed_at = datetime.now(timezone.utc)
+        completed_at = datetime.now()
         error_message = str(error)[:1000]
         with self.engine.begin() as connection:
             connection.execute(

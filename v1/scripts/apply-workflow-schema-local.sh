@@ -94,6 +94,29 @@ else
   echo "Incremental monitoring schema installed"
 fi
 
+for migration in \
+  "010_agent_runtime.sql:agent_jobs,agent_checkpoints,agent_plan_step_links" \
+  "011_agent_memory_and_evals.sql:agent_eval_results" \
+  "012_demo_sandbox.sql:demo_sandbox_state,demo_advance_runs,demo_generated_records"
+do
+  file="${migration%%:*}"
+  table_csv="${migration#*:}"
+  expected="$(awk -F',' '{print NF}' <<< "$table_csv")"
+  installed="$({
+    MYSQL_PWD="$MYSQL_APP_PASSWORD" "$MYSQL" \
+      -h127.0.0.1 -P3306 -umaixu_app maixu_food -N \
+      -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'maixu_food' AND FIND_IN_SET(table_name, '$table_csv');"
+  })"
+  if [[ "$installed" == "$expected" ]]; then
+    echo "$file is already installed"
+  else
+    MYSQL_PWD="$MYSQL_APP_PASSWORD" "$MYSQL" \
+      -h127.0.0.1 -P3306 -umaixu_app maixu_food \
+      < "$PROJECT_DIR/database/init/$file"
+    echo "$file installed"
+  fi
+done
+
 MYSQL_PWD="$MYSQL_APP_PASSWORD" "$MYSQL" \
   -h127.0.0.1 -P3306 -umaixu_app maixu_food \
   < "$PROJECT_DIR/database/checks/workflow_schema_test.sql"

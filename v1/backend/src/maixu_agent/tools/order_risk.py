@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timezone
+from datetime import datetime
 from time import monotonic
 from uuid import uuid4
 
@@ -29,7 +29,7 @@ class OrderFulfillmentRiskTool:
         plan_step_id: int | None = None,
     ) -> OrderRiskResult:
         invocation_no = f"INV-{uuid4().hex.upper()}"
-        started_at = datetime.now(timezone.utc)
+        started_at = datetime.now()
         started_clock = monotonic()
 
         with self.engine.begin() as connection:
@@ -59,7 +59,7 @@ class OrderFulfillmentRiskTool:
         try:
             result = self._execute_query(invocation_no, mission_id, tool_input, started_clock)
         except Exception as exc:
-            completed_at = datetime.now(timezone.utc)
+            completed_at = datetime.now()
             with self.engine.begin() as connection:
                 connection.execute(
                     text(
@@ -89,7 +89,7 @@ class OrderFulfillmentRiskTool:
         tool_input: OrderRiskInput,
         started_clock: float,
     ) -> OrderRiskResult:
-        observed_at = datetime.now(timezone.utc)
+        observed_at = datetime.now()
         with self.engine.begin() as connection:
             rows = connection.execute(
                 text(
@@ -157,7 +157,7 @@ class OrderFulfillmentRiskTool:
                     )
                 )
 
-            completed_at = datetime.now(timezone.utc)
+            completed_at = datetime.now()
             output = {
                 "order_no": tool_input.order_no,
                 "line_count": len(lines),

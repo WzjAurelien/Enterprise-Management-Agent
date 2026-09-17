@@ -1,4 +1,10 @@
-import type { MissionPriority, MissionStatus, RiskLevel } from "@/api/types";
+import type {
+  GroundedFinding,
+  MissionPriority,
+  MissionStatus,
+  RiskLevel,
+  ToolObservation,
+} from "@/api/types";
 
 /** 金额、数量、时间等展示格式。财务金额一律按字符串处理，避免二进制浮点误差。 */
 
@@ -171,6 +177,14 @@ export const SEVERITY_TONE: Record<string, StatusMeta["tone"]> = {
   CRITICAL: "danger",
 };
 
+export const SEVERITY_LABEL: Record<string, string> = {
+  INFO: "一般提醒",
+  LOW: "低风险",
+  MEDIUM: "中风险",
+  HIGH: "高风险",
+  CRITICAL: "紧急风险",
+};
+
 export const DOMAIN_LABEL: Record<string, string> = {
   ORDER: "订单履约",
   INVENTORY: "库存",
@@ -180,6 +194,8 @@ export const DOMAIN_LABEL: Record<string, string> = {
   FINANCE: "财务",
   QUALITY: "质量",
   PRODUCTION: "生产",
+  SUPPLY_CHAIN: "供应链",
+  OPERATIONS: "综合经营",
 };
 
 export const STEP_TYPE_LABEL: Record<string, string> = {
@@ -223,6 +239,7 @@ export const ACTION_TYPE_LABEL: Record<string, string> = {
 };
 
 export const EVENT_TYPE_LABEL: Record<string, string> = {
+  PROGRESS: "实时进度",
   MISSION_CREATED: "任务创建",
   AGENT_RUN: "Agent 运行",
   PLAN_CREATED: "计划版本",
@@ -272,4 +289,207 @@ export function toneDot(tone: StatusMeta["tone"]): string {
     default:
       return "bg-mist-300/60";
   }
+}
+
+export function formatBusinessText(value: string): string {
+  return value.replace(/(?<![\d.])(-?\d+)\.(\d+)(?![\d.])/g, (_match, whole, rawFraction) => {
+    const fraction = String(rawFraction).replace(/0+$/, "");
+    const normalized = fraction ? `${whole}.${fraction}` : String(whole);
+    const numeric = Number(normalized);
+    return Number.isNaN(numeric)
+      ? normalized
+      : numeric.toLocaleString("zh-CN", { maximumFractionDigits: 2 });
+  });
+}
+
+const METRIC_LABEL: Record<string, string> = {
+  shortage_qty: "履约缺口",
+  safety_stock_gap: "安全库存缺口",
+  days_to_expiry: "剩余保质期",
+  days_overdue: "逾期天数",
+  amount_over_limit: "信用超限金额",
+  overdue_receivable: "逾期应收金额",
+  complaint_count: "投诉数量",
+  sales_decline_rate: "销售额降幅",
+};
+
+const UNIT_LABEL: Record<string, string> = {
+  CNY: "元",
+  QTY: "数量单位",
+  CASE: "箱",
+  PCS: "件",
+  KG: "千克",
+  DAY: "天",
+  COUNT: "条",
+  PERCENT: "%",
+};
+
+export interface FindingPresentation {
+  title: string;
+  description: string;
+  metric: string | null;
+  severity: string;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+interface FindingSource {
+  toolName: string;
+  record: Record<string, unknown>;
+}
+
+function findSourceRecord(
+  evidenceNumbers: string[],
+  observations: ToolObservation[],
+): FindingSource | null {
+  for (const observation of observations) {
+    const evidence = Array.isArray(observation.output.evidence)
+      ? observation.output.evidence
+      : [];
+    const records = Array.isArray(observation.output.records)
+      ? observation.output.records
+      : Array.isArray(observation.output.lines)
+        ? observation.output.lines
+        : [];
+    const index = evidence.findIndex((item) => {
+      const evidenceRecord = asRecord(item);
+      return evidenceRecord
+        ? evidenceNumbers.includes(String(evidenceRecord.evidence_no ?? ""))
+        : false;
+    });
+    const record = index >= 0 ? asRecord(records[index]) : null;
+    if (record) return { toolName: observation.tool_name, record };
+  }
+  return null;
+}
+
+function metricNumber(value: unknown): string {
+  const numeric = Number(value);
+  if (Number.isNaN(numeric)) return String(value ?? "—");
+  return numeric.toLocaleString("zh-CN", { maximumFractionDigits: 2 });
+}
+
+function value(record: Record<string, unknown>, key: string, fallback = "—"): string {
+  const raw = record[key];
+  return raw === null || raw === undefined || raw === "" ? fallback : String(raw);
+}
+
+function quantityUnit(record: Record<string, unknown>): string {
+  const raw = value(record, "base_unit", "");
+  return raw ? (UNIT_LABEL[raw] ?? raw) : "个单位";
+}
+
+function presentToolRecord(
+  toolName: string,
+  record: Record<string, unknown>,
+): Pick<FindingPresentation, "title" | "description" | "metric"> | null {
+  const unit = quantityUnit(record);
+  switch (toolName) {
+    case "get_order_fulfillment_risk": {
+      const shortage = Number(record.shortage_qty ?? 0);
+      return {
+        title: shortage > 0
+          ? `订单 ${value(record, "order_no")} 存在 ${metricNumber(shortage)}${unit}履约缺口`
+          : `订单 ${value(record, "order_no")} 当前库存可满足需求`,
+        description: `${value(record, "customer_name")}待交付 ${metricNumber(record.open_qty)}${unit}，当前可用 ${metricNumber(record.available_qty)}${unit}，要求交期 ${formatDate(value(record, "requested_delivery_date"))}。`,
+        metric: `履约缺口：${metricNumber(record.shortage_qty)}${unit}`,
+      };
+    }
+    case "get_inventory_availability": {
+      const gap = Math.max(Number(record.safety_stock_qty ?? 0) - Number(record.available_qty ?? 0), 0);
+      return {
+        title: gap > 0
+          ? `${value(record, "item_name", value(record, "item_code"))}低于安全库存 ${metricNumber(gap)}${unit}`
+          : `${value(record, "item_name", value(record, "item_code"))}库存可用量正常`,
+        description: `在库 ${metricNumber(record.on_hand_qty)}${unit}，已预留 ${metricNumber(record.reserved_qty)}${unit}，可用 ${metricNumber(record.available_qty)}${unit}；其中 30 天内临期 ${metricNumber(record.expiring_30d_qty)}${unit}。`,
+        metric: `可用库存：${metricNumber(record.available_qty)}${unit}`,
+      };
+    }
+    case "get_logistics_delay_risk": {
+      const notShipped = value(record, "logistics_status") === "NOT_SHIPPED";
+      return {
+        title: notShipped
+          ? `订单 ${value(record, "order_no")} 尚未创建发运`
+          : `订单 ${value(record, "order_no")} 存在物流时效风险`,
+        description: `${value(record, "customer_name")}仍有 ${metricNumber(record.open_qty)}${unit}未交付，要求交期 ${formatDate(value(record, "requested_delivery_date"))}，当前逾期 ${metricNumber(record.days_overdue)} 天。`,
+        metric: `未交数量：${metricNumber(record.open_qty)}${unit}`,
+      };
+    }
+    case "get_customer_credit_exposure":
+      return {
+        title: `${value(record, "customer_name", value(record, "customer_code"))}存在信用敞口`,
+        description: `信用额度 ${metricNumber(record.credit_limit)} 元，预计敞口 ${metricNumber(record.projected_exposure)} 元，逾期应收 ${metricNumber(record.overdue_receivable)} 元。`,
+        metric: `超限金额：${metricNumber(record.amount_over_limit)} 元`,
+      };
+    case "get_purchase_arrival_risk":
+      return {
+        title: `采购单 ${value(record, "purchase_order_no")} 到货可能晚于业务需要`,
+        description: `${value(record, "item_name", value(record, "item_code"))}预计 ${formatDate(value(record, "expected_delivery_date"))} 到货，比要求日期晚 ${metricNumber(record.days_after_required)} 天。`,
+        metric: `预计延迟：${metricNumber(record.days_after_required)} 天`,
+      };
+    case "get_expiring_inventory":
+      return {
+        title: `批次 ${value(record, "lot_no")} 将在 ${metricNumber(record.days_to_expiry)} 天后到期`,
+        description: `${value(record, "item_name", value(record, "item_code"))}可用 ${metricNumber(record.available_qty)}${unit}，到期日 ${formatDate(value(record, "expiry_date"))}。`,
+        metric: `临期库存：${metricNumber(record.available_qty)}${unit}`,
+      };
+    case "calculate_production_requirements":
+      return {
+        title: `${value(record, "component_item_name", value(record, "component_item_code"))}存在生产物料缺口`,
+        description: `含损耗需求 ${metricNumber(record.required_with_waste_qty)}${unit}，当前可用 ${metricNumber(record.available_qty)}${unit}。`,
+        metric: `物料缺口：${metricNumber(record.shortage_qty)}${unit}`,
+      };
+    case "get_quality_batch_risk":
+      return {
+        title: `生产批次 ${value(record, "production_batch_no")} 出现集中质量投诉`,
+        description: `数据库记录投诉 ${metricNumber(record.complaint_count)} 条，其中高严重度 ${metricNumber(record.high_severity_count)} 条。`,
+        metric: `投诉数量：${metricNumber(record.complaint_count)} 条`,
+      };
+    case "get_sales_trend":
+      return {
+        title: `${value(record, "period_name") === "CURRENT" ? "本期" : "上期"}销售与履约情况`,
+        description: `销售额 ${metricNumber(record.sales_amount)} 元，已发货 ${metricNumber(record.shipped_amount)} 元，未发货 ${metricNumber(record.open_amount)} 元，共 ${metricNumber(record.order_count)} 个订单。`,
+        metric: `销售额：${metricNumber(record.sales_amount)} 元`,
+      };
+    default:
+      return null;
+  }
+}
+
+export function presentFinding(
+  finding: GroundedFinding,
+  observations: ToolObservation[],
+): FindingPresentation {
+  const source = findSourceRecord(finding.evidence_numbers, observations);
+  const sourceRecord = source?.record ?? null;
+  const toolPresentation = source
+    ? presentToolRecord(source.toolName, source.record)
+    : null;
+  const [fallbackTitle, ...fallbackBody] = finding.statement.split("：");
+  const fallbackDescription = fallbackBody.join("：").split("；指标 ")[0];
+  const title = String(toolPresentation?.title ?? sourceRecord?.title ?? fallbackTitle ?? "经营异常");
+  const description = formatBusinessText(
+    String(toolPresentation?.description ?? sourceRecord?.description ?? fallbackDescription ?? finding.statement),
+  );
+
+  const metricName = sourceRecord?.metric_name ? String(sourceRecord.metric_name) : null;
+  const metricUnit = sourceRecord?.metric_unit ? String(sourceRecord.metric_unit) : null;
+  const unit = metricUnit ? (UNIT_LABEL[metricUnit] ?? metricUnit) : "";
+  const metric = toolPresentation?.metric ?? (metricName
+    ? `${METRIC_LABEL[metricName] ?? "关键指标"}：${metricNumber(sourceRecord?.metric_value)}${unit}` +
+      (sourceRecord?.threshold_value === null || sourceRecord?.threshold_value === undefined
+        ? ""
+        : `（参考值 ${metricNumber(sourceRecord.threshold_value)}${unit}）`)
+    : null);
+
+  return {
+    title: formatBusinessText(title),
+    description,
+    metric,
+    severity: SEVERITY_LABEL[finding.severity] ?? finding.severity,
+  };
 }

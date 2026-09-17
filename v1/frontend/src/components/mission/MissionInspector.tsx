@@ -13,13 +13,13 @@ import {
   DECISION_LABEL,
   DOMAIN_LABEL,
   RISK_META,
-  SEVERITY_TONE,
   STEP_TYPE_LABEL,
   TOOL_LABEL,
   formatDecimal,
   formatDuration,
   formatNumber,
   formatPercent,
+  presentFinding,
 } from "@/lib/format";
 
 type TabKey = "plan" | "findings" | "solutions" | "risk" | "timeline";
@@ -87,17 +87,23 @@ export function MissionInspector({
             exit={{ opacity: 0, y: -6 }}
             transition={{ duration: 0.28, ease: EASE }}
           >
-            {loading && !result ? (
-              <LoadingRows rows={4} />
-            ) : tab === "timeline" ? (
+            {tab === "timeline" ? (
               <TimelineStream
                 events={timeline?.events ?? []}
                 onOpenEvidence={onOpenEvidence}
               />
+            ) : tab === "plan" && !result && timeline?.events.length ? (
+              <LivePlanView timeline={timeline} />
+            ) : loading && !result ? (
+              <LoadingRows rows={4} />
             ) : !result ? (
               <EmptyState
-                title="等待调查结果"
-                description="任务进入终态后，这里会显示结构化计划、证据发现、候选方案与风险门控结论。"
+                title={tab === "plan" ? "正在制定调查计划" : "这一阶段尚未开始"}
+                description={
+                  tab === "plan"
+                    ? "计划生成后会立即显示并持续保留。"
+                    : "调查取得证据后，这里会显示对应内容。"
+                }
               />
             ) : tab === "plan" ? (
               <PlanView result={result} />
@@ -111,6 +117,64 @@ export function MissionInspector({
           </motion.div>
         </AnimatePresence>
       </div>
+    </div>
+  );
+}
+
+function LivePlanView({ timeline }: { timeline: MissionTimelineResponse }) {
+  const planEvent = [...timeline.events]
+    .reverse()
+    .find((event) => event.event_type === "PLAN_CREATED");
+  const steps = timeline.events.filter(
+    (event) =>
+      event.event_type === "PLAN_STEP" &&
+      !String(event.details.step_key ?? "").startsWith("runtime_"),
+  );
+  const statusLabel: Record<string, string> = {
+    READY: "待执行",
+    RUNNING: "进行中",
+    SUCCEEDED: "已完成",
+    COMPLETED: "已完成",
+    SKIPPED: "无需单独执行",
+    FAILED: "失败",
+  };
+
+  if (!planEvent) {
+    return <LoadingRows rows={4} />;
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-xl border border-amber-core/20 bg-amber-core/[0.045] p-4">
+        <div className="text-sm font-semibold text-mist-50">调查计划</div>
+        <p className="mt-2 text-sm leading-relaxed text-mist-200">
+          {String(planEvent.details.summary ?? "计划已生成，正在等待执行。")}
+        </p>
+      </div>
+      <div className="space-y-2">
+        {steps.map((step, index) => (
+          <div
+            key={step.event_id}
+            className="flex items-start gap-3 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3.5"
+          >
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-white/10 text-xs text-mist-300">
+              {index + 1}
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-medium text-mist-100">{step.title}</div>
+              <div className="mt-1 text-xs text-mist-300">
+                {statusLabel[String(step.status ?? "READY")] ?? String(step.status ?? "待执行")}
+                {step.details.tool_name
+                  ? ` · ${TOOL_LABEL[String(step.details.tool_name)] ?? String(step.details.tool_name)}`
+                  : ""}
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+      <p className="text-sm leading-relaxed text-mist-300">
+        计划会持续保留；Agent 进入查询、校验和方案阶段后仍可在这里查看。
+      </p>
     </div>
   );
 }
@@ -231,37 +295,46 @@ function FindingsView({
       </p>
 
       <div className="space-y-2.5">
-        {answer.findings.map((finding, index) => (
-          <motion.div
-            key={`${finding.domain}-${index}`}
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.4, ease: EASE, delay: Math.min(index * 0.05, 0.3) }}
-            className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3.5"
-          >
-            <div className="mb-2 flex flex-wrap items-center gap-2">
-              <ToneChip label={DOMAIN_LABEL[finding.domain] ?? finding.domain} tone="info" />
-              <ToneChip
-                label={finding.severity}
-                tone={SEVERITY_TONE[finding.severity] ?? "idle"}
-              />
-              {finding.evidence_numbers.map((evidenceNo) => (
-                <button
-                  key={evidenceNo}
-                  type="button"
-                  onClick={() => onOpenEvidence?.(evidenceNo)}
-                  className="num chip border-amber-core/25 bg-amber-core/[0.08] text-amber-glow transition-all duration-300 hover:border-amber-core/50 hover:bg-amber-core/20"
-                >
-                  {evidenceNo}
-                </button>
-              ))}
-            </div>
-            <p className="text-sm leading-relaxed text-mist-100">{finding.statement}</p>
-            <p className="mt-2 text-xs leading-relaxed text-mist-300">
-              建议动作：{finding.recommended_action}
-            </p>
-          </motion.div>
-        ))}
+        {answer.findings.map((finding, index) => {
+          const presentation = presentFinding(finding, result.observations);
+          return (
+            <motion.div
+              key={`${finding.domain}-${index}`}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.4, ease: EASE, delay: Math.min(index * 0.05, 0.3) }}
+              className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-4"
+            >
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <ToneChip label={DOMAIN_LABEL[finding.domain] ?? finding.domain} tone="info" />
+                {finding.evidence_numbers.map((evidenceNo) => (
+                  <button
+                    key={evidenceNo}
+                    type="button"
+                    onClick={() => onOpenEvidence?.(evidenceNo)}
+                    className="num chip border-amber-core/25 bg-amber-core/[0.08] text-amber-glow transition-all duration-300 hover:border-amber-core/50 hover:bg-amber-core/20"
+                  >
+                    {evidenceNo}
+                  </button>
+                ))}
+              </div>
+              <h4 className="text-base font-semibold leading-relaxed text-mist-50">
+                {presentation.title}
+              </h4>
+              <p className="mt-1.5 text-sm leading-relaxed text-mist-200">
+                {presentation.description}
+              </p>
+              <p className="mt-2 text-sm font-medium text-signal-risk">
+                {presentation.severity}
+                {presentation.metric ? ` · ${presentation.metric}` : ""}
+              </p>
+              <p className="mt-3 text-sm leading-relaxed text-mist-300">
+                <span className="font-semibold text-mist-100">建议：</span>
+                {finding.recommended_action}
+              </p>
+            </motion.div>
+          );
+        })}
       </div>
 
       {answer.data_gaps.length ? (
@@ -339,60 +412,98 @@ function SolutionsView({
     );
   }
   const riskByKey = new Map(result.risk_assessments.map((item) => [item.solution_key, item]));
+  const recommendedCandidate = portfolio.candidates.find(
+    (candidate) => candidate.solution_key === portfolio.recommended_solution_key,
+  );
+  const orderedCandidates = recommendedCandidate
+    ? [recommendedCandidate, ...portfolio.candidates.filter((item) => item !== recommendedCandidate)]
+    : portfolio.candidates;
 
   return (
-    <div className="space-y-4">
-      <p className="rounded-xl border border-amber-core/25 bg-amber-core/[0.07] p-4 text-xs leading-relaxed text-amber-glow/95">
-        推荐方案理由：{portfolio.recommendation_reason}
-      </p>
+    <div>
+      {result.solution_portfolio_error ? (
+        <div className="mb-5 border-l-2 border-signal-warn bg-signal-warn/[0.05] px-4 py-3.5">
+          <div className="mb-2"><ToneChip label="确定性备选方案" tone="warn" /></div>
+          <p className="text-sm leading-relaxed text-signal-warn/90">
+            模型方案格式未通过校验，以下方案由系统直接依据证据生成，已列明负责人、时限和完成标准，且不会自动执行。
+          </p>
+        </div>
+      ) : null}
+      <div className="border-b border-amber-core/25 bg-amber-core/[0.055] px-4 py-4">
+        <div className="text-xs font-semibold text-amber-glow">建议采用</div>
+        <h3 className="mt-1 text-lg font-bold leading-snug text-mist-50">
+          {recommendedCandidate?.title ?? "推荐处理方案"}
+        </h3>
+        <p className="mt-2 text-sm leading-relaxed text-mist-200">
+          {portfolio.recommendation_reason}
+        </p>
+      </div>
 
-      {portfolio.candidates.map((candidate, index) => {
+      {orderedCandidates.map((candidate, index) => {
         const recommended = candidate.solution_key === portfolio.recommended_solution_key;
         const risk = riskByKey.get(candidate.solution_key);
         return (
-          <motion.div
+          <section
             key={candidate.solution_key}
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.44, ease: EASE, delay: Math.min(index * 0.06, 0.32) }}
-            className={`rounded-xl border p-4 ${
-              recommended
-                ? "border-amber-core/35 bg-amber-core/[0.055]"
-                : "border-white/[0.07] bg-white/[0.02]"
-            }`}
+            className="border-b border-white/[0.08] px-1 py-6 last:border-b-0"
           >
             <div className="flex flex-wrap items-center gap-2">
-              {recommended ? <ToneChip label="推荐" tone="warn" /> : null}
+              <span className="text-xs font-semibold text-mist-300">
+                {recommended ? "主方案" : `备选方案 ${index}`}
+              </span>
               {risk ? (
                 <ToneChip
-                  label={`${risk.risk_level} ${DECISION_LABEL[risk.decision] ?? risk.decision}`}
+                  label={DECISION_LABEL[risk.decision] ?? risk.decision}
                   tone={RISK_META[risk.risk_level].tone}
                 />
               ) : null}
-              <span className="num text-2xs text-mist-300/70">{candidate.solution_key}</span>
             </div>
-            <h4 className="mt-2.5 text-sm font-medium text-mist-50">{candidate.title}</h4>
-            <p className="mt-1.5 text-xs leading-relaxed text-mist-300">{candidate.summary}</p>
+            <h4 className="mt-2 text-base font-bold leading-snug text-mist-50">{candidate.title}</h4>
+            <p className="mt-2 text-sm leading-relaxed text-mist-300">{candidate.summary}</p>
 
-            <div className="mt-3 space-y-2">
-              {candidate.actions.map((action) => (
-                <div
-                  key={action.title}
-                  className="rounded-lg border border-white/[0.06] bg-ink-900/40 px-3 py-2.5"
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <ToneChip
-                      label={ACTION_TYPE_LABEL[action.action_type] ?? action.action_type}
-                      tone="idle"
-                    />
-                    <span className="text-xs text-mist-100">{action.title}</span>
-                  </div>
-                  <p className="mt-1.5 text-[11px] leading-relaxed text-mist-300">
-                    {action.description}
-                  </p>
-                  <p className="mt-1 text-[11px] leading-relaxed text-signal-ok/85">
-                    预期效果：{action.expected_effect}
-                  </p>
+            <div className="mt-5">
+              <h5 className="text-sm font-semibold text-mist-100">执行步骤</h5>
+              <ol className="mt-3 space-y-5">
+                {candidate.actions.map((action, actionIndex) => (
+                  <li key={`${action.title}-${actionIndex}`} className="border-l-2 border-white/[0.1] pl-4">
+                    <div className="flex items-start gap-3">
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/[0.07] text-xs font-semibold text-mist-100">
+                        {actionIndex + 1}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-xs text-mist-300">
+                          {ACTION_TYPE_LABEL[action.action_type] ?? "业务处理草案"}
+                        </div>
+                        <h6 className="mt-1 text-sm font-semibold leading-relaxed text-mist-50">
+                          {action.title}
+                        </h6>
+                      </div>
+                    </div>
+                    <p className="mt-2 text-sm leading-relaxed text-mist-200">
+                      {action.description}
+                    </p>
+                    <dl className="mt-3 grid gap-x-5 gap-y-2 text-xs sm:grid-cols-2">
+                      <div>
+                        <dt className="text-mist-300">负责人</dt>
+                        <dd className="mt-0.5 text-mist-100">{action.owner_role || "待负责人确认"}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-mist-300">完成时限</dt>
+                        <dd className="mt-0.5 text-mist-100">{action.time_window || "待负责人确认"}</dd>
+                      </div>
+                      <div className="sm:col-span-2">
+                        <dt className="text-mist-300">完成标准</dt>
+                        <dd className="mt-0.5 leading-relaxed text-mist-100">
+                          {action.completion_criteria || "需形成可复核的处理记录并完成内部确认"}
+                        </dd>
+                      </div>
+                      <div className="sm:col-span-2">
+                        <dt className="text-mist-300">预期结果</dt>
+                        <dd className="mt-0.5 leading-relaxed text-signal-ok/90">
+                          {action.expected_effect}
+                        </dd>
+                      </div>
+                    </dl>
                   <div className="mt-1.5 flex flex-wrap gap-1.5">
                     {action.evidence_numbers.map((evidenceNo) => (
                       <button
@@ -405,15 +516,16 @@ function SolutionsView({
                       </button>
                     ))}
                   </div>
-                </div>
-              ))}
+                  </li>
+                ))}
+              </ol>
             </div>
 
-            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <div className="mt-5 grid gap-4 border-t border-white/[0.07] pt-4 sm:grid-cols-2">
               <Bullets title="优势" items={candidate.advantages} tone="ok" />
-              <Bullets title="取舍" items={candidate.tradeoffs} tone="warn" />
+              <Bullets title="代价与限制" items={candidate.tradeoffs} tone="warn" />
             </div>
-          </motion.div>
+          </section>
         );
       })}
     </div>

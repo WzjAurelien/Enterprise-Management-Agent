@@ -1,12 +1,10 @@
-import { motion } from "framer-motion";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { api } from "@/api/client";
 import type { MissionRead } from "@/api/types";
 import { useAsyncData, useChannel } from "@/hooks/useChannel";
 import { useMissionResume } from "@/hooks/useMissionResume";
-import { EASE } from "@/components/ui/Motion";
 import {
   EmptyState,
   KeyValue,
@@ -37,11 +35,10 @@ const STATUS_FILTERS: { key: string; label: string }[] = [
   { key: "FAILED", label: "已失败" },
 ];
 
-const SOURCE_FILTERS: { key: string; label: string }[] = [
-  { key: "", label: "全部来源" },
-  { key: "USER", label: "用户任务" },
-  { key: "MONITOR", label: "巡查发现" },
-  { key: "API", label: "接口创建" },
+const TASK_CATEGORIES: { key: string; label: string; description: string }[] = [
+  { key: "USER", label: "用户任务", description: "经营问答与人工发起的调查" },
+  { key: "MONITOR", label: "巡查任务", description: "定时或手动巡查发现的问题" },
+  { key: "", label: "全部任务", description: "查看所有来源的任务" },
 ];
 
 export default function MissionsPage() {
@@ -50,12 +47,16 @@ export default function MissionsPage() {
   const selectedNo = params.get("mission");
 
   const [status, setStatus] = useState("");
-  const [source, setSource] = useState("");
+  const [source, setSource] = useState("USER");
   const [items, setItems] = useState<MissionRead[]>([]);
   const [cursor, setCursor] = useState<number | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [categorySwitching, setCategorySwitching] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [focusEvidence, setFocusEvidence] = useState<string | null>(null);
+  const initialDeepLinkRef = useRef<string | null>(selectedNo);
+  const syncedDeepLinkRef = useRef<string | null>(null);
+  const switchSawLoadingRef = useRef(false);
 
   const list = useAsyncData(
     () =>
@@ -71,8 +72,19 @@ export default function MissionsPage() {
     if (list.data) {
       setItems(list.data.items);
       setCursor(list.data.next_cursor);
+      setCategorySwitching(false);
     }
   }, [list.data]);
+
+  useEffect(() => {
+    if (!categorySwitching) return;
+    if (list.loading) {
+      switchSawLoadingRef.current = true;
+    } else if (switchSawLoadingRef.current) {
+      switchSawLoadingRef.current = false;
+      setCategorySwitching(false);
+    }
+  }, [categorySwitching, list.loading]);
 
   const loadMore = useCallback(async () => {
     if (!cursor || loadingMore) return;
@@ -93,10 +105,10 @@ export default function MissionsPage() {
 
   // 深链进入时若没有选中任务，自动选中第一条
   useEffect(() => {
-    if (!selectedNo && items.length) {
+    if (!selectedNo && items.length && !categorySwitching && !list.loading) {
       setParams({ mission: items[0].mission_no }, { replace: true });
     }
-  }, [items, selectedNo, setParams]);
+  }, [categorySwitching, items, list.loading, selectedNo, setParams]);
 
   const selected = useMemo(
     () => items.find((item) => item.mission_no === selectedNo) ?? null,
@@ -118,6 +130,33 @@ export default function MissionsPage() {
 
   const [mission, result, timeline] = detail.data ?? [null, null, null];
 
+  // 从驾驶舱等位置深链进入任务时，让一级分类与任务来源保持一致。
+  useEffect(() => {
+    if (!selectedNo || !mission) return;
+    if (initialDeepLinkRef.current !== selectedNo) return;
+    if (syncedDeepLinkRef.current === selectedNo) return;
+    syncedDeepLinkRef.current = selectedNo;
+    const expectedSource =
+      mission.source_type === "MONITOR"
+        ? "MONITOR"
+        : mission.source_type === "USER"
+          ? "USER"
+          : "";
+    if (source !== expectedSource) setSource(expectedSource);
+  }, [mission, selectedNo, source]);
+
+  const selectCategory = useCallback(
+    (nextSource: string) => {
+      if (source === nextSource) return;
+      initialDeepLinkRef.current = null;
+      switchSawLoadingRef.current = false;
+      setCategorySwitching(true);
+      setSource(nextSource);
+      setParams({}, { replace: true });
+    },
+    [setParams, source],
+  );
+
   // 结果自愈：已选任务进入终态但还没有结果载荷时低频复查，
   // 避免"后端其实成功了、界面却停在没有结果"。
   useMissionResume(
@@ -138,7 +177,7 @@ export default function MissionsPage() {
       <SectionHeading
         eyebrow="Mission Center"
         title="任务中心"
-        description="按状态与来源筛选任务，使用 mission_id 游标分页。选择任务后可查看结构化结果、审计时间线与证据链。"
+        description="用户发起的经营调查与系统巡查任务分开管理。选择任务后可查看结论、方案、风险、时间线和证据。"
         action={
           <button type="button" onClick={list.reload} className="btn-ghost px-3 py-1.5 text-xs">
             刷新列表
@@ -146,7 +185,29 @@ export default function MissionsPage() {
         }
       />
 
-      <div className="mt-6 flex flex-wrap items-center gap-2">
+      <div className="mt-6 grid max-w-3xl gap-2 sm:grid-cols-3">
+        {TASK_CATEGORIES.map((category) => (
+          <button
+            key={category.key || "all"}
+            type="button"
+            aria-pressed={source === category.key}
+            onClick={() => selectCategory(category.key)}
+            className={`min-h-20 rounded-lg border px-4 py-3 text-left transition-colors ${
+              source === category.key
+                ? "border-amber-core/40 bg-amber-core/[0.09] text-mist-50"
+                : "border-white/[0.07] bg-white/[0.02] text-mist-300 hover:border-white/[0.15] hover:bg-white/[0.04] hover:text-mist-100"
+            }`}
+          >
+            <span className="block text-sm font-semibold">{category.label}</span>
+            <span className="mt-1 block text-xs leading-relaxed text-mist-300">
+              {category.description}
+            </span>
+          </button>
+        ))}
+      </div>
+
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <span className="mr-1 text-xs text-mist-300">按状态查看</span>
         {STATUS_FILTERS.map((filter) => (
           <FilterChip
             key={filter.key || "all"}
@@ -155,23 +216,16 @@ export default function MissionsPage() {
             onClick={() => setStatus(filter.key)}
           />
         ))}
-        <span className="mx-1 hidden h-4 w-px bg-white/10 sm:block" />
-        {SOURCE_FILTERS.map((filter) => (
-          <FilterChip
-            key={filter.key || "all-source"}
-            label={filter.label}
-            active={source === filter.key}
-            onClick={() => setSource(filter.key)}
-          />
-        ))}
       </div>
 
       <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]">
         <Panel padded={false} className="min-h-[32rem] overflow-hidden">
           <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-3.5">
-            <span className="label">任务列表</span>
-            <span className="num text-2xs text-mist-300/70">
-              {formatNumber(items.length)} 条已加载
+            <span className="text-sm font-medium text-mist-100">
+              {source === "MONITOR" ? "巡查任务" : source === "USER" ? "用户任务" : "全部任务"}
+            </span>
+            <span className="text-xs text-mist-300/70">
+              已加载 {formatNumber(items.length)} 条
             </span>
           </div>
           <div className="max-h-[42rem] overflow-y-auto px-3 py-3">
@@ -183,17 +237,12 @@ export default function MissionsPage() {
                 description="调整筛选条件，或在经营助手中提交一个新的经营问题。"
               />
             ) : (
-              <ul className="space-y-1.5">
-                {items.map((item, index) => {
+              <ul className={`space-y-1.5 transition-opacity ${categorySwitching ? "opacity-55" : "opacity-100"}`}>
+                {items.map((item) => {
                   const meta = statusMeta(item.mission_status);
                   const active = item.mission_no === selectedNo;
                   return (
-                    <motion.li
-                      key={item.mission_no}
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ duration: 0.4, ease: EASE, delay: Math.min(index * 0.02, 0.24) }}
-                    >
+                    <li key={item.mission_no}>
                       <button
                         type="button"
                         onClick={() => setParams({ mission: item.mission_no }, { replace: true })}
@@ -209,17 +258,15 @@ export default function MissionsPage() {
                           </span>
                           <span className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${toneDot(meta.tone)}`} />
                         </span>
-                        <span className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10px] text-mist-300/70">
-                          <span className="num">{item.mission_no}</span>
-                          <span>·</span>
+                        <span className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-mist-300/70">
                           <span>{meta.label}</span>
                           <span>·</span>
-                          <span>v{item.current_plan_version}</span>
+                          <span>{PRIORITY_META[item.priority].label}优先级</span>
                           <span>·</span>
                           <span>{relativeTime(item.updated_at)}</span>
                         </span>
                       </button>
-                    </motion.li>
+                    </li>
                   );
                 })}
               </ul>
@@ -234,8 +281,8 @@ export default function MissionsPage() {
                 {loadingMore ? "加载中…" : "加载下一页"}
               </button>
             ) : items.length > 0 ? (
-              <p className="mt-3 text-center font-mono text-[10px] uppercase tracking-[0.14em] text-mist-300/50">
-                next_cursor = null · 已到末页
+              <p className="mt-3 text-center text-xs text-mist-300/50">
+                已显示全部任务
               </p>
             ) : null}
           </div>

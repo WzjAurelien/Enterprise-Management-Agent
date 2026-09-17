@@ -154,6 +154,9 @@ export interface ProposedAction {
   title: string;
   description: string;
   expected_effect: string;
+  owner_role?: string | null;
+  time_window?: string | null;
+  completion_criteria?: string | null;
   evidence_numbers: string[];
 }
 
@@ -199,7 +202,7 @@ export interface AgentInvestigationResult {
   answer: GroundedAnswer;
   solution_portfolio: SolutionPortfolio | null;
   risk_assessments: SolutionRiskAssessment[];
-  /** 方案生成降级时记录原因：调查成功、证据可用，只是没有候选方案 */
+  /** 模型方案不可用时记录原因；此时可能附带确定性的只读备选方案 */
   solution_portfolio_error?: string | null;
 }
 
@@ -408,6 +411,43 @@ export interface ApiErrorResponse {
   details?: unknown;
 }
 
+export interface DemoSandboxState {
+  sandbox_key: string;
+  enabled: boolean;
+  simulation_date: string;
+  baseline_date: string;
+  scenario_seed: number;
+  last_advanced_at: string | null;
+}
+
+export interface DemoAdvanceResult {
+  advance_run_id: number;
+  from_date: string;
+  to_date: string;
+  days_advanced: number;
+  generated_counts: Record<string, number>;
+  anomaly_fingerprint_before: string | null;
+  anomaly_fingerprint_after: string | null;
+  monitoring_triggered: boolean;
+  monitoring_status: string | null;
+  mission_no: string | null;
+}
+
+export interface DemoResetResult {
+  simulation_date: string;
+  deleted_records: Record<string, number>;
+}
+
+export interface AgentQualitySummary {
+  evaluated_runs: number;
+  task_success_rate: number;
+  evidence_coverage_rate: number;
+  plan_alignment_rate: number;
+  fallback_rate: number;
+  average_latency_ms: number;
+  average_token_count: number;
+}
+
 /** 后端视为运行中的任务状态；其余为终态。 */
 export const RUNNING_STATUSES: MissionStatus[] = [
   "PLANNING",
@@ -419,4 +459,3 @@ export const RUNNING_STATUSES: MissionStatus[] = [
 export function isRunningStatus(status: string | null | undefined): boolean {
   return !!status && (RUNNING_STATUSES as string[]).includes(status);
 }
-

@@ -29,6 +29,21 @@ class ProposedAction(BaseModel):
     title: str = Field(min_length=1, max_length=255)
     description: str = Field(min_length=1, max_length=1000)
     expected_effect: str = Field(min_length=1, max_length=1000)
+    owner_role: str | None = Field(
+        default=None,
+        max_length=255,
+        description="Functional business role responsible for this step, in Chinese.",
+    )
+    time_window: str | None = Field(
+        default=None,
+        max_length=255,
+        description="Concrete completion deadline or time window, in Chinese.",
+    )
+    completion_criteria: str | None = Field(
+        default=None,
+        max_length=1000,
+        description="Observable condition that proves the step is complete, in Chinese.",
+    )
     evidence_numbers: list[str] = Field(min_length=1, max_length=20)
 
     @field_validator("action_type", mode="before")
@@ -76,6 +91,41 @@ class ProposedAction(BaseModel):
         # 无法识别时退化为只读复核：语义最保守，不会伪造业务承诺
         return ProposedActionType.REVIEW_ONLY.value
 
+    @model_validator(mode="after")
+    def fill_operating_accountability(self) -> "ProposedAction":
+        """旧结果和偶发缺字段的模型输出也必须具备可执行责任边界。"""
+        owner_by_type = {
+            ProposedActionType.REVIEW_ONLY: "对应业务负责人",
+            ProposedActionType.CONTACT_CUSTOMER: "客户经理",
+            ProposedActionType.REQUEST_PAYMENT: "财务与客户经理",
+            ProposedActionType.PRIORITIZE_EXPIRING_STOCK: "仓储负责人",
+            ProposedActionType.CUSTOMER_NOTIFICATION_DRAFT: "客户经理",
+            ProposedActionType.QUALITY_REINSPECTION_DRAFT: "质量负责人",
+            ProposedActionType.PRODUCTION_PLAN_DRAFT: "生产计划负责人",
+            ProposedActionType.PARTIAL_FULFILLMENT_DRAFT: "销售运营负责人",
+            ProposedActionType.WAREHOUSE_TRANSFER_DRAFT: "仓储负责人",
+            ProposedActionType.INVENTORY_HOLD_DRAFT: "质量与仓储负责人",
+        }
+        completion_by_type = {
+            ProposedActionType.REVIEW_ONLY: "已形成包含确认结论、数据缺口和责任人的复核记录",
+            ProposedActionType.CONTACT_CUSTOMER: "已记录联系对象、沟通结论、承诺事项和下一次跟进时间",
+            ProposedActionType.REQUEST_PAYMENT: "已列明逾期金额、催收责任人、承诺回款日和信用控制建议",
+            ProposedActionType.PRIORITIZE_EXPIRING_STOCK: "已形成批次、数量、到期日、处置顺序和审批状态清单",
+            ProposedActionType.CUSTOMER_NOTIFICATION_DRAFT: "通知对象、事实说明、预计时间和待确认承诺均已列明",
+            ProposedActionType.QUALITY_REINSPECTION_DRAFT: "复检范围、项目、责任人、结果和放行条件均已列明",
+            ProposedActionType.PRODUCTION_PLAN_DRAFT: "需求量、物料缺口、排产日期和责任人均已列明",
+            ProposedActionType.PARTIAL_FULFILLMENT_DRAFT: "可交数量、缺口、分批日期和客户确认状态均已列明",
+            ProposedActionType.WAREHOUSE_TRANSFER_DRAFT: "调出批次、数量、调入地点、责任人和审批状态均已列明",
+            ProposedActionType.INVENTORY_HOLD_DRAFT: "冻结批次、数量、原因、责任人和解除条件均已列明",
+        }
+        if not self.owner_role:
+            self.owner_role = owner_by_type[self.action_type]
+        if not self.time_window:
+            self.time_window = "今日内"
+        if not self.completion_criteria:
+            self.completion_criteria = completion_by_type[self.action_type]
+        return self
+
 
 class CandidateSolution(BaseModel):
     model_config = ConfigDict(extra="ignore")
@@ -86,6 +136,14 @@ class CandidateSolution(BaseModel):
     actions: list[ProposedAction] = Field(min_length=1, max_length=8)
     advantages: list[str] = Field(min_length=1, max_length=10)
     tradeoffs: list[str] = Field(min_length=1, max_length=10)
+
+    @field_validator("actions", "advantages", "tradeoffs", mode="before")
+    @classmethod
+    def keep_candidate_concise(cls, value: Any, info: Any) -> Any:
+        if not isinstance(value, list):
+            return value
+        limits = {"actions": 3, "advantages": 3, "tradeoffs": 3}
+        return value[: limits.get(getattr(info, "field_name", ""), len(value))]
 
     @field_validator("solution_key", mode="before")
     @classmethod
@@ -110,21 +168,27 @@ class SolutionPortfolio(BaseModel):
         """多给候选方案时截断，而不是整次调查失败（模型常给 4~6 个）。"""
         if not isinstance(value, list):
             return value
-        return value[:5]
+        return value[:3]
 
     @model_validator(mode="after")
     def validate_recommendation(self) -> "SolutionPortfolio":
         keys = [candidate.solution_key for candidate in self.candidates]
         if len(keys) != len(set(keys)):
-            # 键重复只影响展示，去重保留第一个即可，不必作废整次调查
-            deduped: list[CandidateSolution] = []
-            seen: set[str] = set()
+            # Preserve the promised candidate count: rename duplicate identifiers instead
+            # of silently collapsing a multi-option comparison into a single option.
+            seen: dict[str, int] = {}
+            renamed: list[CandidateSolution] = []
             for candidate in self.candidates:
-                if candidate.solution_key in seen:
-                    continue
-                seen.add(candidate.solution_key)
-                deduped.append(candidate)
-            self.candidates = deduped
+                base = candidate.solution_key
+                occurrence = seen.get(base, 0) + 1
+                seen[base] = occurrence
+                if occurrence > 1:
+                    suffix = f"_{occurrence}"
+                    candidate = candidate.model_copy(
+                        update={"solution_key": f"{base[:50-len(suffix)]}{suffix}"}
+                    )
+                renamed.append(candidate)
+            self.candidates = renamed
             keys = [candidate.solution_key for candidate in self.candidates]
         if self.recommended_solution_key not in keys:
             # 推荐键指向不存在的候选时退化为第一个候选，保留其余内容

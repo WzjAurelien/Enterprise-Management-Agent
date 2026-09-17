@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any
 from uuid import uuid4
 
@@ -23,7 +23,7 @@ class MissionRepository:
         self.engine = engine
 
     def create(self, mission: MissionCreate) -> MissionRead:
-        now = datetime.now(timezone.utc)
+        now = datetime.now()
         mission_no = f"MSN-{now:%Y%m%d}-{uuid4().hex[:10].upper()}"
         values = {
             "mission_no": mission_no,
@@ -79,6 +79,21 @@ class MissionRepository:
             return None
         return self._to_mission(row)
 
+    def get_by_id(self, mission_id: int) -> MissionRead | None:
+        with self.engine.connect() as connection:
+            row = connection.execute(
+                text(
+                    """
+                    SELECT mission_id, mission_no, source_type, source_text, title,
+                           objective, constraints_json, success_criteria, priority,
+                           mission_status, current_plan_version, created_at, updated_at
+                    FROM missions WHERE mission_id = :mission_id
+                    """
+                ),
+                {"mission_id": mission_id},
+            ).mappings().one_or_none()
+        return self._to_mission(row) if row is not None else None
+
     def list_missions(
         self,
         *,
@@ -130,7 +145,7 @@ class MissionRepository:
                 ),
                 {
                     "mission_id": mission_id,
-                    "completed_at": datetime.now(timezone.utc),
+                    "completed_at": datetime.now(),
                 },
             )
 

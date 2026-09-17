@@ -1,6 +1,7 @@
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
+from time import monotonic
 from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -26,6 +27,7 @@ from maixu_agent.tools.registry import ToolRegistry
 
 class InvestigationState(TypedDict, total=False):
     mission: MissionRead
+    agent_run_id: int
     goal_spec: GoalSpec
     plan: AgentPlan
     plan_id: int
@@ -40,7 +42,11 @@ class InvestigationState(TypedDict, total=False):
     tool_call_signatures: list[str]
     tool_call_count: int
     replan_count: int
+    effective_tool_budget: int
+    empty_result_streak: int
+    started_monotonic: float
     run_status: str
+    resume_after: str
 
 
 class InvestigationGraph:
@@ -54,9 +60,11 @@ class InvestigationGraph:
         tools: ToolRegistry,
         repository: AgentRepository,
         max_replans: int = 1,
-        max_tool_calls: int = 6,
+        max_tool_calls: int = 10,
         max_tool_retries: int = 1,
         max_parallel_tool_calls: int = 4,
+        max_elapsed_seconds: float = 150,
+        empty_result_limit: int = 2,
     ) -> None:
         self.provider = provider
         self.tools = tools
@@ -64,6 +72,8 @@ class InvestigationGraph:
         self.max_replans = max_replans
         self.max_tool_calls = max_tool_calls
         self.max_tool_retries = max_tool_retries
+        self.max_elapsed_seconds = max_elapsed_seconds
+        self.empty_result_limit = empty_result_limit
         # 一步内最多并行执行的只读查询数。工具层无共享可变状态，可安全并发；
         # 上限同时限制了单次工具调用总数，避免模型用它绕过 max_tool_calls。
         self.max_parallel_tool_calls = max_parallel_tool_calls
@@ -71,18 +81,33 @@ class InvestigationGraph:
 
     def _build(self):
         graph = StateGraph(InvestigationState)
-        graph.add_node("understand", self._understand)
-        graph.add_node("plan", self._plan)
-        graph.add_node("persist_plan", self._persist_plan)
-        graph.add_node("select_next", self._select_next)
-        graph.add_node("execute_selected", self._execute_selected)
-        graph.add_node("validate_evidence", self._validate_evidence)
-        graph.add_node("synthesize", self._synthesize)
-        graph.add_node("replan", self._replan)
-        graph.add_node("evidence_ready", self._evidence_ready)
-        graph.add_node("blocked", self._blocked)
+        graph.add_node("understand", self._checkpointed("understand", self._understand))
+        graph.add_node("plan", self._checkpointed("plan", self._plan))
+        graph.add_node("persist_plan", self._checkpointed("persist_plan", self._persist_plan))
+        graph.add_node("select_next", self._checkpointed("select_next", self._select_next))
+        graph.add_node("execute_selected", self._checkpointed("execute_selected", self._execute_selected))
+        graph.add_node("validate_evidence", self._checkpointed("validate_evidence", self._validate_evidence))
+        graph.add_node("synthesize", self._checkpointed("synthesize", self._synthesize))
+        graph.add_node("replan", self._checkpointed("replan", self._replan))
+        graph.add_node("evidence_ready", self._checkpointed("evidence_ready", self._evidence_ready))
+        graph.add_node("blocked", self._checkpointed("blocked", self._blocked))
 
-        graph.add_edge(START, "understand")
+        graph.add_conditional_edges(
+            START,
+            self._route_start,
+            {
+                "understand": "understand",
+                "plan": "plan",
+                "persist_plan": "persist_plan",
+                "select_next": "select_next",
+                "execute_selected": "execute_selected",
+                "validate_evidence": "validate_evidence",
+                "synthesize": "synthesize",
+                "replan": "replan",
+                "evidence_ready": "evidence_ready",
+                "blocked": "blocked",
+            },
+        )
         graph.add_edge("understand", "plan")
         graph.add_edge("plan", "persist_plan")
         graph.add_edge("persist_plan", "select_next")
@@ -112,26 +137,155 @@ class InvestigationGraph:
         graph.add_edge("blocked", END)
         return graph.compile()
 
-    def run(self, mission: MissionRead) -> InvestigationState:
-        return self.compiled.invoke(
-            {
+    def _checkpointed(self, node_name: str, handler):
+        def run_node(state: InvestigationState) -> dict[str, Any]:
+            cancel_check = getattr(self.repository, "raise_if_cancelled", None)
+            if callable(cancel_check):
+                cancel_check(state["mission"].mission_id)
+            update = handler(state)
+            merged = {**state, **update}
+            save_checkpoint = getattr(self.repository, "save_checkpoint", None)
+            if callable(save_checkpoint):
+                save_checkpoint(
+                    state["mission"].mission_id,
+                    state.get("agent_run_id"),
+                    node_name,
+                    merged,
+                )
+            if callable(cancel_check):
+                cancel_check(state["mission"].mission_id)
+            return update
+
+        return run_node
+
+    def run(
+        self, mission: MissionRead, agent_run_id: int | None = None
+    ) -> InvestigationState:
+        broad_question = any(
+            marker in str(mission.objective.get("goal", mission.title))
+            for marker in ("公司", "经营问题", "全面", "整体", "哪些问题", "巡查")
+        )
+        effective_budget = min(self.max_tool_calls, 10 if broad_question else 6)
+        initial: InvestigationState = {
                 "mission": mission,
+                "agent_run_id": agent_run_id or 0,
                 "observations": [],
                 "feedback": [],
                 "selection_feedback": [],
                 "tool_call_signatures": [],
                 "tool_call_count": 0,
                 "replan_count": 0,
+                "effective_tool_budget": effective_budget,
+                "empty_result_streak": 0,
+                "started_monotonic": monotonic(),
                 "run_status": "RUNNING",
             }
-        )
+        load_checkpoint = getattr(self.repository, "latest_checkpoint", None)
+        if callable(load_checkpoint):
+            checkpoint = load_checkpoint(mission.mission_id)
+            if checkpoint and checkpoint["node_name"] not in {
+                "evidence_ready",
+                "blocked",
+            }:
+                initial = self._rehydrate_checkpoint(
+                    checkpoint["state"], mission, agent_run_id or 0
+                )
+                initial["resume_after"] = checkpoint["node_name"]
+                initial["started_monotonic"] = monotonic()
+                self._progress(
+                    mission,
+                    phase="RECOVER",
+                    title="正在从任务检查点恢复",
+                    status="RUNNING",
+                    summary=f"已恢复到 {checkpoint['node_name']} 之后继续执行。",
+                )
+        return self.compiled.invoke(initial)
+
+    def _rehydrate_checkpoint(
+        self, raw: dict[str, Any], mission: MissionRead, agent_run_id: int
+    ) -> InvestigationState:
+        state: InvestigationState = dict(raw)
+        state["mission"] = mission
+        state["agent_run_id"] = agent_run_id
+        if raw.get("goal_spec"):
+            state["goal_spec"] = GoalSpec.model_validate(raw["goal_spec"])
+        if raw.get("plan"):
+            state["plan"] = AgentPlan.model_validate(raw["plan"])
+        if raw.get("observations"):
+            state["observations"] = [
+                ToolObservation.model_validate(item) for item in raw["observations"]
+            ]
+        if raw.get("validation"):
+            state["validation"] = EvidenceValidation.model_validate(raw["validation"])
+        if raw.get("answer"):
+            state["answer"] = GroundedAnswer.model_validate(raw["answer"])
+        if raw.get("next_action"):
+            state["next_action"] = NextActionDecision.model_validate(raw["next_action"])
+        return state
+
+    def _route_start(self, state: InvestigationState) -> str:
+        previous = state.get("resume_after")
+        if not previous:
+            return "understand"
+        if previous == "understand":
+            return "plan"
+        if previous in {"plan", "replan"}:
+            return "persist_plan"
+        if previous in {"persist_plan", "execute_selected"}:
+            return "select_next"
+        if previous == "select_next":
+            route = self._route_next_action(state)
+            return {
+                "call_tool": "execute_selected",
+                "finish": "validate_evidence",
+                "replan": "replan",
+                "blocked": "blocked",
+            }[route]
+        if previous == "validate_evidence":
+            route = self._route_after_validation(state)
+            return {"ready": "synthesize", "replan": "replan", "blocked": "blocked"}[route]
+        if previous == "synthesize":
+            return "evidence_ready"
+        return "understand"
 
     def _understand(self, state: InvestigationState) -> dict[str, Any]:
-        return {"goal_spec": self.provider.understand(state["mission"])}
+        mission = state["mission"]
+        self._progress(
+            mission,
+            phase="UNDERSTAND",
+            title="正在理解经营问题",
+            status="RUNNING",
+            summary="识别业务目标、范围、约束和待确认歧义。",
+        )
+        goal = self.provider.understand(mission)
+        self._progress(
+            mission,
+            phase="UNDERSTAND",
+            title="经营问题理解完成",
+            status="COMPLETED",
+            summary=f"已识别目标；发现 {len(goal.ambiguities)} 项需要谨慎处理的口径歧义。",
+        )
+        return {"goal_spec": goal}
 
     def _plan(self, state: InvestigationState) -> dict[str, Any]:
+        self._progress(
+            state["mission"],
+            phase="PLAN",
+            title="正在制定调查计划",
+            status="RUNNING",
+            summary="选择满足目标所需的最小工具集合。",
+            details={"tool_budget": state.get("effective_tool_budget", self.max_tool_calls)},
+        )
         plan, feedback = self._create_valid_plan(
             state["mission"], state["goal_spec"], feedback=[]
+        )
+        self._progress(
+            state["mission"],
+            phase="PLAN",
+            title="调查计划已生成",
+            status="COMPLETED",
+            summary=plan.summary,
+            details={"planned_steps": len(plan.steps)},
         )
         return {"plan": plan, "feedback": feedback}
 
@@ -245,19 +399,38 @@ class InvestigationGraph:
     def _select_next(self, state: InvestigationState) -> dict[str, Any]:
         observations = state.get("observations", [])
         tool_call_count = state.get("tool_call_count", 0)
-        if tool_call_count >= self.max_tool_calls:
+        budget = state.get("effective_tool_budget", self.max_tool_calls)
+        elapsed = monotonic() - state.get("started_monotonic", monotonic())
+        if elapsed >= self.max_elapsed_seconds:
             return {
                 "next_action": NextActionDecision(
                     action=NextActionType.FINISH,
                     rationale=(
-                        f"已达到最多 {self.max_tool_calls} 次工具调用，"
+                        f"调查已达到 {self.max_elapsed_seconds:.0f} 秒时间预算，"
+                        "使用当前证据形成可交付结论，并明确剩余数据缺口。"
+                    ),
+                )
+            }
+        if state.get("empty_result_streak", 0) >= self.empty_result_limit:
+            return {
+                "next_action": NextActionDecision(
+                    action=NextActionType.FINISH,
+                    rationale="连续查询没有取得新证据，触发停滞熔断并交付现有结论。",
+                )
+            }
+        if tool_call_count >= budget:
+            return {
+                "next_action": NextActionDecision(
+                    action=NextActionType.FINISH,
+                    rationale=(
+                        f"已使用本任务动态分配的 {budget} 次工具预算，"
                         "停止继续扩展调查并验证现有证据。"
                     ),
                 )
             }
 
         feedback = list(state.get("selection_feedback", []))
-        remaining_calls = self.max_tool_calls - tool_call_count
+        remaining_calls = budget - tool_call_count
         for attempt in range(2):
             try:
                 decision = self.provider.decide_next(
@@ -287,7 +460,20 @@ class InvestigationGraph:
                 }
             except ValueError as exc:
                 if attempt == 1:
-                    raise
+                    # Tool allow-list violations are a hard security boundary. They must
+                    # never be converted into a successful-looking partial delivery.
+                    if "not registered" in str(exc).lower():
+                        raise
+                    return {
+                        "next_action": NextActionDecision(
+                            action=NextActionType.FINISH,
+                            rationale=(
+                                "动态选择连续不可执行，触发循环熔断并使用已有证据交付："
+                                f"{exc}"
+                            ),
+                        ),
+                        "selection_feedback": feedback,
+                    }
                 feedback.append(f"上一个动态选择不可执行：{exc}")
         raise RuntimeError("Tool selection validation loop ended unexpectedly")
 
@@ -335,6 +521,15 @@ class InvestigationGraph:
         if not calls:
             raise RuntimeError("CALL_TOOL decision contained no executable call")
 
+        self._progress(
+            state["mission"],
+            phase="INVESTIGATE",
+            title="正在调用数据库工具",
+            status="RUNNING",
+            summary=decision.rationale,
+            details={"tools": [call.tool_name for call in calls]},
+        )
+
         base_count = state.get("tool_call_count", 0)
         selected = state.get("observations", [])[-1:]
         depends_on = [observation.step_key for observation in selected]
@@ -343,30 +538,49 @@ class InvestigationGraph:
         prepared: list[tuple[str, dict[str, Any], str, int]] = []
 
         # 先完成计划步骤落库（串行、快），再并行执行查询
+        used_plan_steps = {
+            observation.step_key for observation in state.get("observations", [])
+        }
         for offset, call in enumerate(calls):
             tool_name = call.tool_name
             tool_input = call.tool_input or {}
             call_number = base_count + offset + 1
-            normalized_name = re.sub(r"[^a-z0-9]+", "_", tool_name.lower()).strip("_")
-            step_key = f"runtime_{call_number}_{normalized_name}"[:50]
-            step = AgentPlanStep(
-                step_key=step_key,
-                step_type=PlanStepType.QUERY,
-                title=f"动态调用 {tool_name}",
-                description=decision.rationale,
-                depends_on=depends_on,
-                tool_name=tool_name,
-                tool_input=tool_input,
-                expected_output={},
+            matched = next(
+                (
+                    step
+                    for step in state["plan"].steps
+                    if step.step_key not in used_plan_steps
+                    and step.tool_name == tool_name
+                    and (step.tool_input or {}) == tool_input
+                ),
+                None,
             )
-            plan_step_id = self.repository.append_plan_step(state["plan_id"], step)
-            step_ids[step_key] = plan_step_id
+            if matched is not None:
+                step_key = matched.step_key
+                plan_step_id = step_ids[step_key]
+                used_plan_steps.add(step_key)
+            else:
+                normalized_name = re.sub(r"[^a-z0-9]+", "_", tool_name.lower()).strip("_")
+                step_key = f"runtime_{call_number}_{normalized_name}"[:50]
+                step = AgentPlanStep(
+                    step_key=step_key,
+                    step_type=PlanStepType.QUERY,
+                    title=f"动态调用 {tool_name}",
+                    description=decision.rationale,
+                    depends_on=depends_on,
+                    tool_name=tool_name,
+                    tool_input=tool_input,
+                    expected_output={},
+                )
+                plan_step_id = self.repository.append_plan_step(state["plan_id"], step)
+                step_ids[step_key] = plan_step_id
             prepared.append((tool_name, tool_input, step_key, plan_step_id))
             signatures.append(self._tool_call_signature(tool_name, tool_input))
 
         def run_one(index: int) -> ToolObservation:
             tool_name, tool_input, step_key, plan_step_id = prepared[index]
             output = None
+            self._mark_step(plan_step_id, "RUNNING")
             for attempt in range(self.max_tool_retries + 1):
                 try:
                     output = self.tools.execute(
@@ -377,12 +591,26 @@ class InvestigationGraph:
                     )
                     break
                 except ValueError:
+                    self._mark_step(plan_step_id, "FAILED")
                     raise
                 except Exception:
                     if attempt >= self.max_tool_retries:
+                        self._mark_step(plan_step_id, "FAILED")
                         raise
             if output is None:
+                self._mark_step(plan_step_id, "FAILED")
                 raise RuntimeError("Tool execution ended without a result")
+            self._mark_step(
+                plan_step_id,
+                "SUCCEEDED",
+                {
+                    "invocation_no": str(output["invocation_no"]),
+                    "record_count": len(
+                        output.get("records", output.get("lines", []))
+                    ),
+                    "evidence_count": len(output.get("evidence", [])),
+                },
+            )
             return ToolObservation(
                 step_key=step_key,
                 tool_name=tool_name,
@@ -400,6 +628,24 @@ class InvestigationGraph:
                 futures = [pool.submit(run_one, index) for index in range(len(prepared))]
                 observations = [future.result() for future in futures]
 
+        new_evidence_count = sum(
+            len(observation.output.get("evidence", [])) for observation in observations
+        )
+        empty_streak = 0 if new_evidence_count else state.get("empty_result_streak", 0) + 1
+        self._progress(
+            state["mission"],
+            phase="INVESTIGATE",
+            title="数据库工具调用完成",
+            status="COMPLETED",
+            summary=(
+                f"完成 {len(observations)} 次只读查询，取得 {new_evidence_count} 条新证据。"
+            ),
+            details={
+                "tools": [observation.tool_name for observation in observations],
+                "evidence_count": new_evidence_count,
+                "tool_call_count": base_count + len(prepared),
+            },
+        )
         return {
             "observations": [*state.get("observations", []), *observations],
             "tool_call_signatures": [
@@ -409,6 +655,7 @@ class InvestigationGraph:
             "tool_call_count": base_count + len(prepared),
             "step_ids": step_ids,
             "selection_feedback": [],
+            "empty_result_streak": empty_streak,
         }
 
     def _tool_call_signature(
@@ -455,6 +702,23 @@ class InvestigationGraph:
             missing_items=missing_items,
             conflicts=[],
         )
+        mission = state.get("mission")
+        if mission is not None:
+            self._progress(
+                mission,
+                phase="VALIDATE",
+                title="证据校验完成",
+                status="COMPLETED" if validation.passed else "PARTIAL",
+                summary=(
+                    f"证据覆盖率 {validation.evidence_coverage:.0%}；"
+                    f"{validation.supported_claims} 项记录具有可追溯证据。"
+                ),
+                details={
+                    "evidence_coverage": validation.evidence_coverage,
+                    "supported_claims": validation.supported_claims,
+                    "missing_items": len(validation.missing_items),
+                },
+            )
         return {"validation": validation}
 
     def _route_after_validation(self, state: InvestigationState) -> str:
@@ -465,6 +729,13 @@ class InvestigationGraph:
         return "blocked"
 
     def _synthesize(self, state: InvestigationState) -> dict[str, Any]:
+        self._progress(
+            state["mission"],
+            phase="SYNTHESIZE",
+            title="正在整理经营结论",
+            status="RUNNING",
+            summary="对异常去重、按风险排序，并将事实与建议分开。",
+        )
         # 模型草稿在这里的唯一作用是提供逐条建议与待确认问题：事实描述、领域和严重度
         # 都由执行器根据工具结果生成。因此草稿校验失败时不应让整次调查失败——
         # 那样会连同已经完成的工具调用和证据一起丢掉。此时退化为纯确定性交付物。
@@ -476,7 +747,10 @@ class InvestigationGraph:
                 state["observations"],
                 state["validation"],
             )
-        except ValidationError:
+        except (ValidationError, json.JSONDecodeError):
+            # A malformed or token-truncated model draft must not discard verified
+            # database evidence. Facts are rebuilt deterministically below; only the
+            # optional model wording and recommendations are omitted.
             model_draft = None
         if model_draft is not None:
             evidence_numbers = {
@@ -495,11 +769,16 @@ class InvestigationGraph:
                         "Grounded answer cited unknown evidence: "
                         f"{', '.join(sorted(unknown))}"
                     )
-        return {
-            "answer": self._build_deterministic_answer(
-                state["observations"], model_draft
-            )
-        }
+        answer = self._build_deterministic_answer(state["observations"], model_draft)
+        self._progress(
+            state["mission"],
+            phase="SYNTHESIZE",
+            title="经营结论已整理",
+            status="COMPLETED",
+            summary=f"归并为 {len(answer.findings)} 项有证据的经营发现。",
+            details={"finding_count": len(answer.findings)},
+        )
+        return {"answer": answer}
 
     def _build_deterministic_answer(
         self,
@@ -512,15 +791,23 @@ class InvestigationGraph:
             for finding in draft_findings
             for evidence_no in finding.evidence_numbers
         }
-        findings: list[GroundedFinding] = []
+        findings_by_key: dict[str, GroundedFinding] = {}
         domains: set[str] = set()
         evidence_count = 0
+        has_operating_scan = any(
+            observation.tool_name == "scan_operating_anomalies"
+            for observation in observations
+        )
         for observation in observations:
             records = observation.output.get(
                 "records", observation.output.get("lines", [])
             )
             evidence = observation.output.get("evidence", [])
             for record, evidence_record in zip(records, evidence, strict=False):
+                if has_operating_scan and observation.tool_name != "scan_operating_anomalies":
+                    # Company-wide scan records are the primary anomaly findings. Detail
+                    # queries enrich their evidence but should not create duplicate INFO rows.
+                    continue
                 evidence_no = str(evidence_record["evidence_no"])
                 domain = str(
                     record.get("domain")
@@ -528,8 +815,28 @@ class InvestigationGraph:
                 )
                 domains.add(domain)
                 evidence_count += 1
-                findings.append(
-                    GroundedFinding(
+                explicit_anomaly_key = record.get("anomaly_key")
+                if explicit_anomaly_key:
+                    entity_key = str(explicit_anomaly_key)
+                else:
+                    # Keep findings from different tools separate, and do not collapse
+                    # multiple order rows merely because they share one customer.
+                    business_key = (
+                        record.get("entity_id")
+                        or record.get("production_batch_no")
+                        or record.get("lot_no")
+                        or (
+                            f"{record.get('order_no', '')}:"
+                            f"{record.get('item_code', '')}:"
+                            f"{record.get('line_no', '')}"
+                            if record.get("order_no") or record.get("item_code")
+                            else None
+                        )
+                        or record.get("customer_code")
+                        or evidence_no
+                    )
+                    entity_key = f"{observation.tool_name}:{business_key}:{evidence_no}"
+                finding = GroundedFinding(
                         domain=domain,
                         severity=str(
                             record.get("severity")
@@ -544,12 +851,25 @@ class InvestigationGraph:
                             "请业务负责人基于该数据记录确认是否需要进一步调查或处置。",
                         ),
                     )
-                )
+                existing = findings_by_key.get(entity_key)
+                if existing is None:
+                    findings_by_key[entity_key] = finding
+                else:
+                    merged_evidence = list(
+                        dict.fromkeys(existing.evidence_numbers + finding.evidence_numbers)
+                    )
+                    findings_by_key[entity_key] = existing.model_copy(
+                        update={"evidence_numbers": merged_evidence}
+                    )
+        severity_rank = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
+        findings = sorted(
+            findings_by_key.values(),
+            key=lambda item: (severity_rank.get(item.severity, 5), item.domain, item.statement),
+        )
         summary = (
-            f"本次数据库工具共返回 {len(findings)} 条可验证记录，形成 "
-            f"{evidence_count} 条逐记录证据；有数据记录的领域为："
-            f"{', '.join(sorted(domains))}。事实描述由执行器直接根据工具结果生成，"
-            "模型仅提供建议与待确认问题。"
+            f"本次调查发现 {len(findings)} 项有数据库证据支持的经营问题，"
+            f"覆盖 {len(domains)} 个业务领域。已按风险等级排序，"
+            "建议优先处理下列高风险事项；未取得证据的领域不会作出推断。"
         )
         return GroundedAnswer(
             summary=summary,
@@ -576,11 +896,103 @@ class InvestigationGraph:
                     f"{record.get('metric_unit', '')}，"
                     f"阈值={record.get('threshold_value')}"
                 )
-            return f"{record['title']}：{record['description']}{metric}"
+            return self._humanize_numeric_text(
+                f"{record['title']}：{record['description']}{metric}"
+            )
+        statement = self._tool_record_statement(tool_name, record)
+        if statement is not None:
+            return self._humanize_numeric_text(statement)
         return (
             f"{tool_name} 返回数据库记录："
             f"{json.dumps(record, ensure_ascii=False, sort_keys=True)}"
         )[:1000]
+
+    @staticmethod
+    def _tool_record_statement(
+        tool_name: str, record: dict[str, Any]
+    ) -> str | None:
+        """Render common query records as deterministic business language.
+
+        This is intentionally not model-generated: every value comes directly from
+        the tool record, so API consumers receive readable facts without weakening
+        the evidence boundary.
+        """
+        def value(key: str, fallback: str = "—") -> str:
+            raw = record.get(key)
+            return fallback if raw is None or raw == "" else str(raw)
+
+        unit = value("base_unit", "")
+        suffix = f" {unit}" if unit else " 个单位"
+        if tool_name == "get_order_fulfillment_risk":
+            return (
+                f"订单 {value('order_no')} 履约情况：客户 {value('customer_name')}"
+                f"待交付 {value('open_qty')}{suffix}，当前可用 "
+                f"{value('available_qty')}{suffix}，缺口 {value('shortage_qty')}{suffix}，"
+                f"要求交期 {value('requested_delivery_date')}。"
+            )
+        if tool_name == "get_inventory_availability":
+            return (
+                f"{value('item_name', value('item_code'))} 库存情况：在库 "
+                f"{value('on_hand_qty')}{suffix}，已预留 {value('reserved_qty')}{suffix}，"
+                f"可用 {value('available_qty')}{suffix}，安全库存 "
+                f"{value('safety_stock_qty')}{suffix}，30 天内临期 "
+                f"{value('expiring_30d_qty')}{suffix}。"
+            )
+        if tool_name == "get_logistics_delay_risk":
+            return (
+                f"订单 {value('order_no')} 物流状态：当前 {value('logistics_status')}，"
+                f"仍有 {value('open_qty')}{suffix}未交付，要求交期 "
+                f"{value('requested_delivery_date')}，逾期 {value('days_overdue')} 天。"
+            )
+        if tool_name == "get_customer_credit_exposure":
+            return (
+                f"{value('customer_name', value('customer_code'))} 信用敞口：信用额度 "
+                f"{value('credit_limit')} 元，预计敞口 {value('projected_exposure')} 元，"
+                f"逾期应收 {value('overdue_receivable')} 元，超限 "
+                f"{value('amount_over_limit')} 元。"
+            )
+        if tool_name == "get_purchase_arrival_risk":
+            return (
+                f"采购单 {value('purchase_order_no')} 到货风险："
+                f"{value('item_name', value('item_code'))} 预计 "
+                f"{value('expected_delivery_date')} 到货，比要求日期晚 "
+                f"{value('days_after_required')} 天。"
+            )
+        if tool_name == "get_expiring_inventory":
+            return (
+                f"库存批次 {value('lot_no')} 临期情况："
+                f"{value('item_name', value('item_code'))} 可用 "
+                f"{value('available_qty')}{suffix}，到期日 {value('expiry_date')}，"
+                f"剩余 {value('days_to_expiry')} 天。"
+            )
+        if tool_name == "calculate_production_requirements":
+            return (
+                f"{value('component_item_name', value('component_item_code'))} 生产需求："
+                f"含损耗需求 {value('required_with_waste_qty')}{suffix}，当前可用 "
+                f"{value('available_qty')}{suffix}，缺口 {value('shortage_qty')}{suffix}。"
+            )
+        if tool_name == "get_quality_batch_risk":
+            return (
+                f"生产批次 {value('production_batch_no')} 质量风险：投诉 "
+                f"{value('complaint_count')} 条，其中高严重度 "
+                f"{value('high_severity_count')} 条。"
+            )
+        if tool_name == "get_sales_trend":
+            return (
+                f"{value('period_name')} 销售情况：销售额 {value('sales_amount')} 元，"
+                f"已发货 {value('shipped_amount')} 元，未发货 {value('open_amount')} 元，"
+                f"共 {value('order_count')} 个订单。"
+            )
+        return None
+
+    @staticmethod
+    def _humanize_numeric_text(value: str) -> str:
+        """Trim database-scale zeroes without changing the underlying evidence."""
+        def replace(match: re.Match[str]) -> str:
+            whole, fraction = match.group(1), match.group(2).rstrip("0")
+            return whole if not fraction else f"{whole}.{fraction}"
+
+        return re.sub(r"(?<![\d.])(-?\d+)\.(\d+)(?![\d.])", replace, value)
 
     def _tool_domain(self, tool_name: str) -> str:
         mapping = {
@@ -600,6 +1012,7 @@ class InvestigationGraph:
 
     def _evidence_ready(self, state: InvestigationState) -> dict[str, Any]:
         self.repository.complete_plan(state["plan_id"], succeeded=True)
+        self._set_phase(state["mission"], "VERIFYING")
         return {"run_status": "EVIDENCE_READY"}
 
     def _blocked(self, state: InvestigationState) -> dict[str, Any]:
@@ -623,3 +1036,39 @@ class InvestigationGraph:
                 next_questions=["是否补充缺失数据或调整调查范围后重新运行？"],
             ),
         }
+
+    def _progress(
+        self,
+        mission: MissionRead,
+        *,
+        phase: str,
+        title: str,
+        status: str,
+        summary: str,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        recorder = getattr(self.repository, "record_progress", None)
+        if callable(recorder):
+            recorder(
+                mission.mission_id,
+                phase=phase,
+                title=title,
+                status=status,
+                summary=summary,
+                details=details,
+            )
+
+    def _set_phase(self, mission: MissionRead, status: str) -> None:
+        setter = getattr(self.repository, "set_mission_phase", None)
+        if callable(setter):
+            setter(mission.mission_id, status)
+
+    def _mark_step(
+        self,
+        plan_step_id: int,
+        status: str,
+        actual_output: dict[str, Any] | None = None,
+    ) -> None:
+        updater = getattr(self.repository, "update_plan_step_status", None)
+        if callable(updater):
+            updater(plan_step_id, status, actual_output)

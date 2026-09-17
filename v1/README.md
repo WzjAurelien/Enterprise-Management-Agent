@@ -2,6 +2,8 @@
 
 目标数据库版本为 MySQL 8.4 LTS。
 
+Windows首次部署请阅读 [`docs/deployment-windows.md`](docs/deployment-windows.md)；macOS/Linux阅读 [`docs/deployment.md`](docs/deployment.md)。手册覆盖Docker、前后端启动、案例种子、DeepSeek配置、已有数据库迁移、验收步骤和故障排查。
+
 ## 1. 目标
 
 建立一个可运行、可审计的 MySQL 数据底座，并在其上实现可验收的经营任务闭环。完整目标包括：
@@ -15,7 +17,7 @@
 7. 重新查询经营指标，验收执行结果；
 8. 交付方案、证据、审批、执行和复盘报告。
 
-当前已经完成数据库、标准视图、模拟数据、LangGraph动态调查循环和11个受控经营工具。FastAPI既能接收具体经营任务，也能发起主动经营体检；DeepSeek先生成初始调查方向，随后每取得一次工具观察就重新选择“继续调用一个工具、重规划或结束”。确定性执行器负责白名单、调用预算、防重复、证据校验和事实输出。调查完成后，大模型生成2至5个候选方案，确定性风险评分器给出L0至L3风险等级和审查要求。计划、运行时步骤、工具调用、哈希证据、方案和风险判断均写入MySQL审计链。
+当前已经完成数据库、标准视图、模拟数据、LangGraph动态调查循环和11个受控经营工具。FastAPI既能接收具体经营任务，也能发起主动经营体检；DeepSeek先生成初始调查方向，随后每取得一次工具观察就重新选择“继续调用工具、重规划或结束”。确定性执行器负责白名单、动态预算、防重复、证据校验、取消与事实输出。调查完成后，大模型生成候选方案，确定性风险评分器给出L0至L3风险等级和审查要求。计划、节点检查点、运行时步骤、工具调用、哈希证据、方案、风险判断和评测指标均写入MySQL审计链。
 
 当前能力覆盖订单、库存、采购、生产、物流状态、销售趋势、客户信用、应收、质量信号和质量批次影响追溯。定时巡查默认关闭；启用后每60分钟先执行确定性SQL扫描，异常集合未变化时跳过大模型。真实审批、正式业务执行、多目标Pareto排序和执行后复验仍属于后续阶段，当前系统不会直接修改业务表。
 
@@ -134,6 +136,13 @@ Agent 连接时改用 `maixu_agent_readonly` 和 `MYSQL_AGENT_PASSWORD`。
 
 后端统一使用 Python 3.12，虚拟环境位于 `v1/.venv`，不会修改系统或 Anaconda 环境。
 
+首次拉取时，从仓库中的虚构案例种子初始化本机运行记忆；已有运行库时该命令不会覆盖：
+
+```bash
+test -f agent-data/case_memory.sqlite3 || \
+  cp agent-data/case_memory.seed.sqlite3 agent-data/case_memory.sqlite3
+```
+
 ```bash
 cd v1
 ./scripts/mysql-local.sh start
@@ -209,6 +218,7 @@ docker compose ps
 003_views.sql               Agent标准只读视图
 004_create_agent_user.sh    Agent只读账号
 005-009                     任务、会话、证据、模型用量和增量巡查结构
+010-012                     任务队列、检查点、评测和演示沙盒
 ```
 
 等待容器状态变为 `healthy`。初始化脚本只在空数据卷首次启动时执行。
@@ -250,6 +260,8 @@ API入口：
 - 手动巡查：`POST /api/v1/monitoring/operating-scan/run-now`
 - 巡查历史：`GET /api/v1/monitoring/operating-scan/runs`
 - 模型用量：`GET /api/v1/metrics/model-usage`
+- Agent质量：`GET /api/v1/metrics/agent-quality`
+- 演示沙盒：`GET /api/v1/demo/state`
 
 ### 9.6 前端联调
 
@@ -305,7 +317,8 @@ docker compose up -d mysql
 - `main` 保持可运行，功能开发使用独立分支并通过Pull Request合并；
 - 前端代码放在 `v1/frontend/`；
 - 不提交 `.env`、`.venv/`、`mysql-data/`、日志、PID、socket或编辑器配置；
-- 数据库结构和模拟数据变更必须新增迁移或更新初始化SQL，不能上传物理数据库文件；
+- 企业MySQL结构和模拟数据变更必须新增迁移或更新初始化SQL，不能上传其物理数据库文件；
+- `agent-data/case_memory.seed.sqlite3` 是仅含虚构案例的演示种子库，可以共享；运行库及真实企业案例不得提交；
 - 提交前至少运行 `./.venv/bin/pytest backend -q`；
 - 修改API响应模型后同步检查 `/openapi.json` 和前端类型。
 
@@ -321,6 +334,10 @@ docker compose up -d mysql
 | `GET /api/v1/meta/capabilities` | 返回API版本、当前Provider模式、模型名和11个受控工具说明 | 否 |
 | `GET /api/v1/dashboard/summary` | 返回任务状态数量、活动会话、开放异常、最近任务、巡查配置和模型用量，供首页一次加载 | 否 |
 | `GET /api/v1/metrics/model-usage?limit=20` | 返回累计模型调用、Token、耗时、可选成本和最近运行 | 否 |
+| `GET /api/v1/metrics/agent-quality?limit=100` | 汇总任务成功率、证据覆盖率、计划一致率、降级率、耗时和Token | 否 |
+| `GET /api/v1/memory?scope_key=company&limit=20` | 只读返回 `config/agent_memory.toml` 中当前生效的人工审查规则和经验 | 否 |
+| `GET /api/v1/memory/cases?limit=20` | 查看 Agent 自动沉淀的历史调查案例；案例保存在独立本地文件，不进入企业 MySQL | 否 |
+| `GET /api/v1/memory/cases/search?query=...&limit=3` | 按业务实体、经营领域和文本相似度检索历史案例 | 否 |
 
 `meta/capabilities.agent_mode` 为 `FIXTURE` 时表示本地固定测试Provider，不代表真实大模型能力；为 `LLM` 时才是外部模型运行。
 
@@ -336,6 +353,8 @@ docker compose up -d mysql
 | `GET /api/v1/missions/{mission_no}/evidence?limit=100` | 读取任务的数据库证据明细 | 返回来源、业务引用、观测时间、置信度、载荷和哈希 |
 | `POST /api/v1/missions/{mission_no}/run-investigation` | 同步运行调查并等待完整结果 | 会调用当前Provider；适合调试，不推荐浏览器长任务 |
 | `POST /api/v1/missions/{mission_no}/run-investigation-async` | 后台运行调查并立即返回轮询地址 | 返回HTTP 202；相同任务已有运行时返回409 |
+| `GET /api/v1/missions/{mission_no}/runtime` | 查看队列状态、租约、心跳、取消和最近检查点 | 独立Worker与故障恢复状态 |
+| `POST /api/v1/missions/{mission_no}/cancel` | 请求取消尚未结束的异步调查 | 节点边界和工具批次之间生效 |
 
 任务列表使用基于 `mission_id` 的游标分页。请求下一页时，把上一页的 `next_cursor` 原样作为 `cursor` 传回；不要自行计算页码。
 
@@ -356,6 +375,7 @@ docker compose up -d mysql
 ```http
 POST /api/v1/assistant/ask-async
 Content-Type: application/json
+Idempotency-Key: 前端生成的稳定请求标识
 
 {
   "question": "最近公司有哪些需要优先处理的经营问题？",
@@ -378,6 +398,14 @@ Content-Type: application/json
 ```
 
 前端每2至3秒请求 `status_url`。`PLANNING`、`INVESTIGATING`、`EXECUTING`、`VERIFYING` 视为运行中状态；`ACTION_PENDING`、`COMPLETED`、`PARTIAL`、`FAILED`、`CANCELLED` 视为终态。进入终态后停止轮询并请求 `result_url`；调查过程中可请求 `timeline_url` 更新步骤展示。当前只读调查通常以 `ACTION_PENDING` 结束，表示方案已生成、等待后续审批或人工处理，不表示接口失败。不要通过刷新页面重新提交同一问题。
+
+异步问答和异步调查都支持 `Idempotency-Key`。相同键重复提交会返回原任务，避免网络重试创建重复任务。默认 `AGENT_EXECUTION_MODE=background` 由FastAPI兼容执行；需要独立进程时改为 `worker` 并运行：
+
+```bash
+./.venv/bin/python -m maixu_agent.worker
+```
+
+Worker使用MySQL队列、租约和心跳领取任务；进程中断后其他Worker可接管过期租约，并从最近成功节点的检查点继续。
 
 会话列表与任务列表都使用游标分页。请求 `GET /api/v1/assistant/sessions?limit=20` 后，把响应中的 `next_cursor` 原样传给下一次请求；`next_cursor=null` 表示没有下一页。
 
@@ -441,3 +469,40 @@ API错误统一返回：
 - 浏览器开发环境可使用Vite代理，或将实际前端Origin加入 `.env` 的 `CORS_ALLOWED_ORIGINS` 后重启后端；
 - 所有日期时间均为ISO 8601字符串，金额和置信度等Decimal字段在JSON中可能表现为字符串，前端不要用二进制浮点直接计算财务金额；
 - 后端目前没有用户登录与权限接口，前端不得把“未登录”误写成“已授权”；身份和角色权限属于下一阶段能力。
+
+### 11.8 数据来源与演示沙盒
+
+前端左下角提供三种明确的数据来源：
+
+- **真实连接**：连接当前企业数据库，Agent仅通过受控只读工具查询；不显示日期推进操作。
+- **演示沙盒**：连接本地 `maixu_food` MySQL，可以推进模拟业务日期，并生成可重复的订单、库存批次、采购单、发票和质量投诉。
+- **离线演示**：后端不可用时使用浏览器内置数据，不会访问或修改MySQL。
+
+| 方法与路径 | 作用 |
+| --- | --- |
+| `GET /api/v1/demo/state` | 读取当前模拟日期、基准日期和最近推进时间 |
+| `POST /api/v1/demo/advance` | 推进1、7或30天；确定性生成每日业务记录；可在完成后立即巡查 |
+| `POST /api/v1/demo/reset` | 删除沙盒生成记录并恢复到基准日期，需要前端二次确认 |
+
+推进请求体为 `{"days": 7, "run_monitoring": true}`。演示写接口只有在 `DEMO_SANDBOX_ENABLED=true` 且数据库名严格为 `maixu_food` 时才开放，真实企业部署必须设为 `false`。生成器以日期作为业务键，同一 `Idempotency-Key` 重试不会重复插入。巡查仍走正常的“SQL预扫描→异常指纹→必要时模型调查”链路。
+
+### 11.9 双层长期记忆
+
+长期记忆与企业 MySQL 完全隔离，分为两层：
+
+- **规则记忆**位于 `config/agent_memory.toml`，保存人工审查的企业规则、指标口径和展示偏好；运行中的 Agent 只读加载，不能自动修改。
+- **案例记忆**位于本地 `agent-data/case_memory.sqlite3`，在证据校验通过的问答完成后，自动保存原问题、经营领域、业务实体、证据化结论、推荐方案和时间。运行库已被 Git 忽略，不会写入企业数据库；仓库仅跟踪包含虚构案例的 `case_memory.seed.sqlite3`，供合作者初始化演示环境。
+
+`GET /api/v1/memory` 用于查看当前生效内容，可按 `scope_key` 过滤。系统不提供 `POST /api/v1/memory`；更新记忆需要人工编辑 TOML 并通过 Git 审查。可使用环境变量 `AGENT_MEMORY_FILE` 指向另一份配置。
+
+新问题进入时，系统使用业务实体重合、经营领域重合和文本相似度进行混合评分，默认返回最多3个达到阈值的历史案例。历史案例只用于形成调查假设；Agent仍需查询当前数据库。自动保存的案例默认标记为 `UNVERIFIED`，没有后续复验数据时不得声称历史方案有效，也不得仅凭历史内容判断经营问题已经改善或恶化。
+
+案例库可用 `AGENT_CASE_MEMORY_FILE` 改到其他受控目录，检索数量和阈值分别由 `AGENT_CASE_MEMORY_LIMIT`、`AGENT_CASE_MEMORY_MIN_SIMILARITY` 配置。
+
+升级已有环境时，可将过去证据校验通过的问答一次性回填到独立案例库。脚本只读取成功的结构化 Agent 结果，不导入失败任务或原始业务表明细：
+
+```bash
+PYTHONPATH=backend/src ./.venv/bin/python scripts/backfill-case-memory.py
+```
+
+订单余额、库存、应收、销售结果等实时事实禁止写入规则记忆并当作长期有效事实。案例记忆可以保留带任务编号和时间的历史结论，但每轮仍必须重新调用数据库工具确认；任何历史记录都不能替代当前证据。

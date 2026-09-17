@@ -10,6 +10,9 @@ v1/mysql.sock.lock
 v1/mysql.pid
 v1/mysql-error.log
 *.log
+v1/agent-data/*.sqlite3
+!v1/agent-data/*.seed.sqlite3
+v1/agent-data/*.sqlite3-*
 
 # Python
 .venv/

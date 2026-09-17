@@ -88,6 +88,9 @@ class FixtureModelProvider:
     model_name = "fixture-order-investigation-v1"
     agent_mode = "FIXTURE"
 
+    def set_deadline_seconds(self, seconds: float) -> None:
+        return None
+
     @staticmethod
     def _is_operating_scan(mission: MissionRead) -> bool:
         return mission.objective.get("required_tool") == "scan_operating_anomalies"
@@ -318,12 +321,18 @@ class OpenAICompatibleProvider:
         )
         self.retry_backoff_seconds = retry_backoff_seconds
         self.retry_max_backoff_seconds = retry_max_backoff_seconds
+        self.max_output_tokens = settings.llm_max_output_tokens
         self.input_cost_per_million = settings.llm_input_cost_per_million
         self.output_cost_per_million = settings.llm_output_cost_per_million
         self._model_call_count = 0
         self._input_tokens = 0
         self._output_tokens = 0
         self._model_latency_ms = 0
+        self.call_timeout_seconds = settings.agent_model_call_timeout_seconds
+        self._deadline_monotonic: float | None = None
+
+    def set_deadline_seconds(self, seconds: float) -> None:
+        self._deadline_monotonic = monotonic() + max(seconds, 1)
 
     def understand(self, mission: MissionRead) -> GoalSpec:
         prompt = {
@@ -336,7 +345,10 @@ class OpenAICompatibleProvider:
         }
         return self._structured_call(
             GoalSpec,
-            "Extract the business objective, constraints, success criteria, related entity identifiers, and ambiguities. Do not invent facts.",
+            "Extract the business objective, constraints, success criteria, related entity identifiers, and ambiguities. "
+            "Do not invent facts. The task may contain a clearly labelled historical-case section; "
+            "treat it only as investigation context. Do not copy a historical entity into the current "
+            "task unless it also appears in the current user question.",
             prompt,
         )
 
@@ -562,7 +574,12 @@ class OpenAICompatibleProvider:
             "that appear in those observations. Never invent a metric, cause, entity, "
             "or completed action. Put unsupported or unavailable information in "
             "data_gaps. Recommendations must be phrased as proposed next actions, not "
-            "as actions already completed.",
+            "as actions already completed. If the task includes similar historical cases, "
+            "briefly state in the summary whether the current database evidence supports a "
+            "repeated pattern and name the CASE identifier. Historical content is not current "
+            "business evidence. Never claim improvement, deterioration, or prior solution "
+            "effectiveness unless comparable current metrics and a verified historical outcome "
+            "are both available.",
             prompt,
         )
 
@@ -628,10 +645,18 @@ class OpenAICompatibleProvider:
         }
         return self._structured_call(
             SolutionPortfolio,
-            "Generate 2 to 4 materially different response options for the verified business "
-            "problem. Every action must cite evidence_numbers present in the observations. "
-            "Use only allowed_action_types. State advantages and tradeoffs. Recommend one "
-            "option, but do not assign a risk level and do not claim execution or approval.",
+            "Generate 2 to 3 materially different response options for the verified business "
+            "problem. Write every user-visible field in concise Simplified Chinese. Every action "
+            "must identify the exact order, batch, customer, item, or anomaly from evidence; state "
+            "a concrete deliverable in description; include owner_role, time_window, and an "
+            "observable completion_criteria; and cite evidence_numbers present in observations. "
+            "Do not use vague actions such as 'further review', 'strengthen coordination', or "
+            "'pay attention' without naming what will be produced and how completion is verified. "
+            "Use exact quantities, dates, and business identifiers when evidence provides them. "
+            "Use only allowed_action_types. Keep each option to at most 3 ordered actions, 3 "
+            "advantages, and 3 tradeoffs. The options must differ in operating strategy, not just "
+            "wording. Recommend one and explain why it is preferable for this evidence, but do not "
+            "assign a risk level and do not claim execution or approval.",
             prompt,
         )
 
@@ -669,6 +694,7 @@ class OpenAICompatibleProvider:
         request_body = {
             "model": self.model_name,
             "temperature": 0,
+            "max_tokens": self.max_output_tokens,
             "response_format": {"type": "json_object"},
             "messages": [
                 {
@@ -722,18 +748,26 @@ class OpenAICompatibleProvider:
         last_error: Exception | None = None
         last_response: httpx.Response | None = None
         for attempt in range(attempts):
+            remaining = (
+                self._deadline_monotonic - monotonic()
+                if self._deadline_monotonic is not None
+                else self.call_timeout_seconds
+            )
+            if remaining <= 0:
+                raise TimeoutError("Agent model-call deadline exceeded")
             if attempt:
                 base = min(
                     self.retry_backoff_seconds * (2 ** (attempt - 1)),
                     self.retry_max_backoff_seconds,
                 )
                 jitter = base * 0.3 * (2 * random.random() - 1)
-                time.sleep(max(base + jitter, 0.1))
+                time.sleep(min(max(base + jitter, 0.1), max(remaining - 0.1, 0.1)))
             try:
                 response = self.client.post(
                     f"{self.base_url}/chat/completions",
                     headers={"Authorization": f"Bearer {self.api_key}"},
                     json=request_body,
+                    timeout=min(float(self.call_timeout_seconds), max(remaining, 1.0)),
                 )
             except httpx.TransportError as exc:
                 # 包含 SSL EOF、连接重置、读写超时等传输层故障

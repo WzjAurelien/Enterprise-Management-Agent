@@ -1,0 +1,22 @@
+version = 1
+
+[[memories]]
+key = "evidence-first"
+memory_type = "POLICY"
+scope_key = "company"
+content = "当前经营事实必须重新查询数据库；长期记忆只能作为规则、口径或历史经验参考。"
+valid_from = 2026-09-17T00:00:00+08:00
+
+[[memories]]
+key = "read-only-enterprise-data"
+memory_type = "POLICY"
+scope_key = "company"
+content = "企业业务数据库只读接入，未经人工审批不得执行会改变订单、库存、财务或客户数据的动作。"
+valid_from = 2026-09-17T00:00:00+08:00
+
+[[memories]]
+key = "answer-structure"
+memory_type = "PREFERENCE"
+scope_key = "company"
+content = "经营回答应先给结论和优先级，再列数据库证据、建议动作、负责人、时限、完成标准与数据缺口。"
+valid_from = 2026-09-17T00:00:00+08:00

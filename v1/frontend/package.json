@@ -1,7 +1,7 @@
 {
   "name": "maixu-ops-frontend",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.3.0",
   "type": "module",
   "description": "麦序食品经营闭环 Agent · 演示前端",
   "scripts": {

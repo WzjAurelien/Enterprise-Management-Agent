@@ -135,7 +135,7 @@ def test_solution_key_is_normalized() -> None:
 
 
 def test_portfolio_truncates_and_repairs_instead_of_failing() -> None:
-    """候选过多截断；键重复去重；推荐键悬空时退化到第一个候选。"""
+    """候选过多截断；重复键重命名；推荐键悬空时退化到第一个候选。"""
     portfolio = SolutionPortfolio.model_validate(
         {
             "candidates": [make_candidate(f"c{index}") for index in range(7)],
@@ -143,7 +143,7 @@ def test_portfolio_truncates_and_repairs_instead_of_failing() -> None:
             "recommendation_reason": "先做只读复核。",
         }
     )
-    assert [c.solution_key for c in portfolio.candidates] == [f"c{i}" for i in range(5)]
+    assert [c.solution_key for c in portfolio.candidates] == [f"c{i}" for i in range(3)]
     assert portfolio.recommended_solution_key == "c0"
 
     duplicated = SolutionPortfolio.model_validate(
@@ -153,7 +153,7 @@ def test_portfolio_truncates_and_repairs_instead_of_failing() -> None:
             "recommendation_reason": "先做只读复核。",
         }
     )
-    assert [c.solution_key for c in duplicated.candidates] == ["same"]
+    assert [c.solution_key for c in duplicated.candidates] == ["same", "same_2"]
 
 
 def test_our_own_request_models_still_forbid_extra_fields() -> None:

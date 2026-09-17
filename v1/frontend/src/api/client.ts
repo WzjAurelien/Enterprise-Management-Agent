@@ -5,6 +5,9 @@ import type {
   ConversationListResponse,
   ConversationSession,
   DashboardSummary,
+  DemoAdvanceResult,
+  DemoResetResult,
+  DemoSandboxState,
   MissionEvidenceResponse,
   MissionListResponse,
   MissionRead,
@@ -109,7 +112,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 const BASE = "/api/v1";
 
 function useMock(): boolean {
-  return getChannelState().channel !== "real";
+  return !["real", "sandbox"].includes(getChannelState().channel);
 }
 
 /** 通道切换时清空演示数据的入口（设置页使用）。 */
@@ -333,5 +336,20 @@ export const api = {
   modelUsage(limit = 20): Promise<ModelUsageSummary> {
     if (useMock()) return Promise.resolve(mockUsage(limit));
     return request<ModelUsageSummary>(withQuery(`${BASE}/metrics/model-usage`, { limit }));
+  },
+
+  demoState(): Promise<DemoSandboxState> {
+    return request<DemoSandboxState>(`${BASE}/demo/state`);
+  },
+
+  advanceDemo(days: 1 | 7 | 30, runMonitoring = true): Promise<DemoAdvanceResult> {
+    return request<DemoAdvanceResult>(`${BASE}/demo/advance`, {
+      method: "POST",
+      body: JSON.stringify({ days, run_monitoring: runMonitoring }),
+    });
+  },
+
+  resetDemoSandbox(): Promise<DemoResetResult> {
+    return request<DemoResetResult>(`${BASE}/demo/reset`, { method: "POST" });
   },
 };

@@ -81,6 +81,14 @@ fi
   < "$PROJECT_DIR/database/init/007_conversation_memory.sql"
 "$MYSQL" --protocol=socket --socket="$SOCKET_FILE" -uroot \
   < "$PROJECT_DIR/database/init/008_monitoring_and_usage.sql"
+"$MYSQL" --protocol=socket --socket="$SOCKET_FILE" -uroot \
+  < "$PROJECT_DIR/database/init/009_incremental_monitoring.sql"
+"$MYSQL" --protocol=socket --socket="$SOCKET_FILE" -uroot \
+  < "$PROJECT_DIR/database/init/010_agent_runtime.sql"
+"$MYSQL" --protocol=socket --socket="$SOCKET_FILE" -uroot \
+  < "$PROJECT_DIR/database/init/011_agent_memory_and_evals.sql"
+"$MYSQL" --protocol=socket --socket="$SOCKET_FILE" -uroot \
+  < "$PROJECT_DIR/database/init/012_demo_sandbox.sql"
 
 "$MYSQL" --protocol=socket --socket="$SOCKET_FILE" -uroot <<EOSQL
 CREATE USER IF NOT EXISTS 'maixu_app'@'%' IDENTIFIED BY '${MYSQL_APP_PASSWORD}';

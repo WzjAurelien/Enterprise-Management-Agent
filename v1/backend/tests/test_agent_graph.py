@@ -1,3 +1,4 @@
+import json
 from datetime import datetime
 from typing import Any
 
@@ -377,8 +378,9 @@ def test_investigation_graph_reaches_evidence_ready() -> None:
     assert state["plan_version"] == 1
     assert repository.completed == [(101, True)]
     assert state["tool_call_count"] == 1
-    assert len(repository.runtime_steps) == 1
-    assert repository.runtime_steps[0][1].step_key.startswith("runtime_1_")
+    # 动态决策与初始计划的工具和输入完全一致，直接执行计划步骤，
+    # 不再创建一个重复的 runtime_* 步骤。
+    assert len(repository.runtime_steps) == 0
 
 
 def test_investigation_graph_replans_then_blocks_without_evidence() -> None:
@@ -463,8 +465,8 @@ def test_investigation_graph_resolves_unique_value_from_dependent_step() -> None
     assert len(state["observations"]) == 2
     assert len(state["answer"].findings) == 3
     assert state["tool_call_count"] == 2
+    # 首次订单查询复用初始计划；由该结果发现的客户信用查询属于计划外步骤。
     assert [step.tool_input for _, step in repository.runtime_steps] == [
-        {"order_no": "SO-20260916-001"},
         {"customer_code": "CUS-XINGANG"},
     ]
 
@@ -503,7 +505,7 @@ def test_investigation_graph_rejects_invented_evidence_citation() -> None:
         graph.run(mission)
 
 
-def test_dynamic_loop_rejects_duplicate_tool_call() -> None:
+def test_dynamic_loop_breaks_duplicate_tool_call_and_delivers_evidence() -> None:
     repository = FakeRepository()
     graph = InvestigationGraph(
         provider=RepeatingToolProvider(),  # type: ignore[arg-type]
@@ -511,10 +513,12 @@ def test_dynamic_loop_rejects_duplicate_tool_call() -> None:
         repository=repository,  # type: ignore[arg-type]
     )
 
-    with pytest.raises(ValueError, match="same tool and input"):
-        graph.run(make_mission(5, "MSN-DUPLICATE"))
+    state = graph.run(make_mission(5, "MSN-DUPLICATE"))
 
-    assert len(repository.runtime_steps) == 1
+    assert len(repository.runtime_steps) == 0
+    assert state["run_status"] == "EVIDENCE_READY"
+    assert state["tool_call_count"] == 1
+    assert state["answer"].findings
 
 
 def test_dynamic_loop_enforces_tool_call_budget() -> None:
@@ -532,7 +536,7 @@ def test_dynamic_loop_enforces_tool_call_budget() -> None:
     assert state["run_status"] == "EVIDENCE_READY"
     assert state["tool_call_count"] == 1
     assert provider.decide_calls == 1
-    assert len(repository.runtime_steps) == 1
+    assert len(repository.runtime_steps) == 0
 
 
 def test_empty_tool_result_is_a_data_gap_not_an_unsupported_claim() -> None:
@@ -684,6 +688,52 @@ def test_unparseable_model_draft_degrades_to_deterministic_answer(
     assert "请业务负责人" in answer.findings[0].recommended_action
     assert answer.data_gaps == []
     assert answer.next_questions == []
+
+
+def test_truncated_model_draft_degrades_to_deterministic_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """模型 JSON 被输出上限截断时，已有数据库证据仍必须正常交付。"""
+    graph = InvestigationGraph(
+        provider=BrokenSynthesisProvider(),
+        tools=FakeToolRegistry(),
+        repository=FakeRepository(),  # type: ignore[arg-type]
+    )
+    mission = make_mission(10, "MSN-TRUNCATED")
+    observation = ToolObservation(
+        step_key="query_order_risk",
+        tool_name="get_order_fulfillment_risk",
+        invocation_no="INV-TRUNCATED",
+        output={
+            "lines": [{"item_code": "FG-CROISSANT-60", "shortage_qty": "140"}],
+            "evidence": [{"evidence_no": "EVD-TRUNCATED"}],
+        },
+    )
+
+    def fake_synthesize(*_args: Any, **_kwargs: Any) -> GroundedAnswer:
+        raise json.JSONDecodeError("Unterminated string", '{"summary":"cut', 11)
+
+    monkeypatch.setattr(graph.provider, "synthesize", fake_synthesize)
+    goal = graph.provider.understand(mission)
+    state = graph._synthesize(  # noqa: SLF001 - 直接验证降级分支
+        {
+            "mission": mission,
+            "goal_spec": goal,
+            "plan": graph.provider.create_plan(mission, goal),
+            "observations": [observation],
+            "validation": EvidenceValidation(
+                passed=True,
+                evidence_coverage=1.0,
+                supported_claims=1,
+                total_claims=1,
+                missing_items=[],
+                conflicts=[],
+            ),
+        }
+    )
+
+    assert len(state["answer"].findings) == 1
+    assert state["answer"].findings[0].evidence_numbers == ["EVD-TRUNCATED"]
 
 
 def test_provider_validation_error_is_the_only_trigger_for_degradation() -> None:

@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any
 from uuid import uuid4
 
@@ -24,7 +24,7 @@ class ConversationRepository:
         self.engine = engine
 
     def create(self, title: str) -> ConversationSession:
-        now = datetime.now(timezone.utc)
+        now = datetime.now()
         session_no = f"CONV-{now:%Y%m%d}-{uuid4().hex[:10].upper()}"
         with self.engine.begin() as connection:
             connection.execute(

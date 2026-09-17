@@ -7,7 +7,7 @@
  * 通道可以手动切换（顶部状态胶囊），手动选择会覆盖自动探测结果。
  */
 
-export type Channel = "checking" | "real" | "mock";
+export type Channel = "checking" | "real" | "sandbox" | "mock";
 
 export type ChannelOrigin = "auto" | "manual";
 
@@ -25,7 +25,7 @@ const STORAGE_KEY = "maixu.channel.manual";
 function readManual(): Channel | null {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    return raw === "real" || raw === "mock" ? raw : null;
+    return raw === "real" || raw === "sandbox" || raw === "mock" ? raw : null;
   } catch {
     return null;
   }
@@ -85,7 +85,12 @@ export function setManualChannel(channel: Channel | null): void {
     {
       channel,
       origin: "manual",
-      detail: channel === "mock" ? "手动切换到演示数据" : "手动切换到真实后端",
+      detail:
+        channel === "mock"
+          ? "手动切换到离线演示"
+          : channel === "sandbox"
+            ? "已连接可推进日期的演示沙盒"
+            : "手动切换到真实连接",
       lastProbeAt: Date.now(),
     },
     true,
@@ -99,7 +104,12 @@ export async function probeBackend(timeoutMs = 3500): Promise<Channel> {
     emit({
       channel: manual,
       origin: "manual",
-      detail: manual === "mock" ? "手动演示数据" : "手动真实后端",
+      detail:
+        manual === "mock"
+          ? "手动离线演示"
+          : manual === "sandbox"
+            ? "后端演示沙盒"
+            : "手动真实连接",
       lastProbeAt: Date.now(),
     });
     return manual;

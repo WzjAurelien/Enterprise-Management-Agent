@@ -43,15 +43,24 @@ def client() -> TestClient:
 
 
 @pytest.fixture()
-def fixture_provider(monkeypatch: pytest.MonkeyPatch):
+def fixture_provider(monkeypatch: pytest.MonkeyPatch, tmp_path):
     """把 Provider 固定为 fixture：测试不依赖外部大模型，也避免消耗真实额度。
 
     本地 .env 可能已切到 deepseek；那种情况下同一条问题会真的去调用模型，
     既慢又花钱，断言也不再确定。
     """
+    from maixu_agent.api import main as api_main
     from maixu_agent.config import get_settings
+    from maixu_agent.infrastructure.case_memory_store import CaseMemoryStore
 
     monkeypatch.setattr(get_settings(), "agent_provider", "fixture", raising=False)
+    case_store = CaseMemoryStore(tmp_path / "case_memory.sqlite3")
+    monkeypatch.setattr(
+        api_main,
+        "case_memory_store",
+        case_store,
+    )
+    return case_store
 
 
 def _make_investigation_fail(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -59,7 +68,7 @@ def _make_investigation_fail(monkeypatch: pytest.MonkeyPatch) -> None:
     from maixu_agent.api import main as api_main
     from maixu_agent.infrastructure.mission_repository import MissionRepository
 
-    def failing_background(session_id, turn_no, mission):
+    def failing_background(session_id, turn_no, mission, job_id=None):
         try:
             raise RuntimeError("forced investigation failure for test")
         except Exception as exc:  # noqa: BLE001 - 与 investigate_conversation_in_background 一致
@@ -96,6 +105,15 @@ def _cleanup(session_id: str, mission_nos: list[str]) -> None:
                 params,
             )
             for table in (
+                "agent_eval_results",
+                "agent_checkpoints",
+                "agent_jobs",
+            ):
+                connection.execute(
+                    text(f"DELETE FROM {table} WHERE mission_id = :mission_id"),
+                    params,
+                )
+            for table in (
                 "tool_invocations",
                 "policy_decisions",
                 "mission_artifacts",
@@ -110,6 +128,13 @@ def _cleanup(session_id: str, mission_nos: list[str]) -> None:
                     params,
                 )
             # plan_steps 只通过 plan_id 关联
+            connection.execute(
+                text(
+                    "DELETE FROM agent_plan_step_links WHERE plan_id IN ("
+                    "  SELECT plan_id FROM mission_plans WHERE mission_id = :mission_id)"
+                ),
+                params,
+            )
             connection.execute(
                 text(
                     "DELETE FROM mission_plan_steps WHERE plan_id IN ("
@@ -181,6 +206,10 @@ def test_successful_turn_links_session_message_to_mission(
         ]
         # 本轮的两条消息都应指向同一个任务
         assert missions_in_messages == [mission_no, mission_no], missions_in_messages
+        remembered_cases = fixture_provider.list_cases()
+        assert len(remembered_cases) == 1
+        assert remembered_cases[0].mission_no == mission_no
+        assert remembered_cases[0].question == "订单 SO-20260916-001 的履约风险如何？"
     finally:
         _cleanup(session_id, [mission_no])
 

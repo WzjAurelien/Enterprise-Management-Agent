@@ -1,8 +1,9 @@
 import json
 import hashlib
-from datetime import datetime, timezone
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
+from uuid import uuid4
 
 from sqlalchemy import Engine, text
 
@@ -23,11 +24,36 @@ from maixu_agent.domain.frontend import (
     TimelineEvent,
 )
 from maixu_agent.domain.missions import MissionRead
+from maixu_agent.infrastructure.runtime_repository import RuntimeRepository
 
 
 class AgentRepository:
     def __init__(self, engine: Engine) -> None:
         self.engine = engine
+
+    def raise_if_cancelled(self, mission_id: int) -> None:
+        RuntimeRepository(self.engine).raise_if_cancelled(mission_id)
+
+    def save_checkpoint(
+        self,
+        mission_id: int,
+        agent_run_id: int | None,
+        node_name: str,
+        state: dict[str, Any],
+    ) -> None:
+        RuntimeRepository(self.engine).save_checkpoint(
+            mission_id, agent_run_id, node_name, state
+        )
+
+    def latest_checkpoint(self, mission_id: int) -> dict[str, Any] | None:
+        return RuntimeRepository(self.engine).latest_checkpoint(mission_id)
+
+    def save_eval(self, **metrics: Any) -> None:
+        mission_id = int(metrics.pop("mission_id"))
+        agent_run_id = int(metrics.pop("agent_run_id"))
+        RuntimeRepository(self.engine).save_eval(
+            mission_id, agent_run_id, metrics
+        )
 
     def start_run(
         self,
@@ -54,10 +80,76 @@ class AgentRepository:
                     "provider_name": provider_name,
                     "model_name": model_name,
                     "input_payload": json.dumps(input_payload, ensure_ascii=False),
-                    "started_at": datetime.now(timezone.utc),
+                    "started_at": datetime.now(),
                 },
             )
             return int(result.lastrowid)
+
+    def record_progress(
+        self,
+        mission_id: int,
+        *,
+        phase: str,
+        title: str,
+        status: str,
+        summary: str,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        """Persist a public, auditable progress summary rather than private CoT."""
+        occurred_at = datetime.now()
+        payload = {
+            "phase": phase,
+            "title": title,
+            "status": status,
+            "summary": summary,
+            **(details or {}),
+        }
+        with self.engine.begin() as connection:
+            previous_hash = connection.execute(
+                text(
+                    "SELECT event_hash FROM agent_audit_events "
+                    "WHERE mission_id = :mission_id "
+                    "ORDER BY audit_event_id DESC LIMIT 1 FOR UPDATE"
+                ),
+                {"mission_id": mission_id},
+            ).scalar_one_or_none()
+            canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+            digest = hashlib.sha256(
+                (
+                    f"{previous_hash or ''}|{occurred_at.isoformat()}|"
+                    f"{canonical}|{uuid4().hex}"
+                ).encode("utf-8")
+            ).hexdigest()
+            connection.execute(
+                text(
+                    """
+                    INSERT INTO agent_audit_events (
+                        mission_id, event_type, actor_type, actor_reference,
+                        event_payload, previous_event_hash, event_hash, occurred_at
+                    ) VALUES (
+                        :mission_id, 'PROGRESS', 'AGENT', 'operations-agent',
+                        :payload, :previous_hash, :event_hash, :occurred_at
+                    )
+                    """
+                ),
+                {
+                    "mission_id": mission_id,
+                    "payload": canonical,
+                    "previous_hash": previous_hash,
+                    "event_hash": digest,
+                    "occurred_at": occurred_at,
+                },
+            )
+
+    def set_mission_phase(self, mission_id: int, status: str) -> None:
+        with self.engine.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE missions SET mission_status = :status "
+                    "WHERE mission_id = :mission_id"
+                ),
+                {"status": status, "mission_id": mission_id},
+            )
 
     def save_plan(self, mission_id: int, plan: AgentPlan) -> tuple[int, int, dict[str, int]]:
         with self.engine.begin() as connection:
@@ -142,7 +234,7 @@ class AgentRepository:
                 ),
                 {
                     "version": version,
-                    "started_at": datetime.now(timezone.utc),
+                    "started_at": datetime.now(),
                     "mission_id": mission_id,
                 },
             )
@@ -182,6 +274,43 @@ class AgentRepository:
             )
             return int(result.lastrowid)
 
+    def update_plan_step_status(
+        self,
+        plan_step_id: int,
+        status: str,
+        actual_output: dict[str, Any] | None = None,
+    ) -> None:
+        now = datetime.now()
+        with self.engine.begin() as connection:
+            connection.execute(
+                text(
+                    """
+                    UPDATE mission_plan_steps
+                    SET step_status = :status,
+                        started_at = CASE
+                            WHEN :status = 'RUNNING' THEN COALESCE(started_at, :now)
+                            ELSE started_at
+                        END,
+                        completed_at = CASE
+                            WHEN :status IN ('SUCCEEDED', 'FAILED', 'SKIPPED', 'BLOCKED')
+                            THEN :now ELSE completed_at
+                        END,
+                        actual_output = COALESCE(:actual_output, actual_output)
+                    WHERE plan_step_id = :plan_step_id
+                    """
+                ),
+                {
+                    "status": status,
+                    "now": now,
+                    "actual_output": (
+                        json.dumps(actual_output, ensure_ascii=False)
+                        if actual_output is not None
+                        else None
+                    ),
+                    "plan_step_id": plan_step_id,
+                },
+            )
+
     def complete_plan(self, plan_id: int, succeeded: bool) -> None:
         with self.engine.begin() as connection:
             connection.execute(
@@ -194,15 +323,17 @@ class AgentRepository:
             connection.execute(
                 text(
                     """
-                    UPDATE missions
-                    SET mission_status = :mission_status
-                    WHERE mission_id = (
-                        SELECT mission_id FROM mission_plans WHERE plan_id = :plan_id
-                    )
+                    UPDATE mission_plan_steps
+                    SET step_status = CASE
+                            WHEN :succeeded = 1 THEN 'SKIPPED' ELSE 'BLOCKED'
+                        END,
+                        completed_at = :completed_at
+                    WHERE plan_id = :plan_id AND step_status = 'READY'
                     """
                 ),
                 {
-                    "mission_status": "ACTION_PENDING" if succeeded else "PARTIAL",
+                    "succeeded": 1 if succeeded else 0,
+                    "completed_at": datetime.now(),
                     "plan_id": plan_id,
                 },
             )
@@ -213,7 +344,9 @@ class AgentRepository:
         plan_id: int | None,
         output_payload: dict[str, Any],
         usage: ModelUsageSnapshot,
+        mission_status: str = "ACTION_PENDING",
     ) -> None:
+        completed_at = datetime.now()
         with self.engine.begin() as connection:
             connection.execute(
                 text(
@@ -237,7 +370,24 @@ class AgentRepository:
                     "model_call_count": usage.model_call_count,
                     "model_latency_ms": usage.model_latency_ms,
                     "estimated_cost": usage.estimated_cost,
-                    "completed_at": datetime.now(timezone.utc),
+                    "completed_at": completed_at,
+                    "agent_run_id": agent_run_id,
+                },
+            )
+            connection.execute(
+                text(
+                    """
+                    UPDATE missions
+                    SET mission_status = :mission_status, completed_at = :completed_at
+                    WHERE mission_id = (
+                        SELECT mission_id FROM agent_runs
+                        WHERE agent_run_id = :agent_run_id
+                    )
+                    """
+                ),
+                {
+                    "mission_status": mission_status,
+                    "completed_at": completed_at,
                     "agent_run_id": agent_run_id,
                 },
             )
@@ -276,7 +426,7 @@ class AgentRepository:
                     "model_call_count": usage.model_call_count,
                     "model_latency_ms": usage.model_latency_ms,
                     "estimated_cost": usage.estimated_cost,
-                    "completed_at": datetime.now(timezone.utc),
+                    "completed_at": datetime.now(),
                     "agent_run_id": agent_run_id,
                 },
             )
@@ -292,9 +442,31 @@ class AgentRepository:
                     """
                 ),
                 {
-                    "completed_at": datetime.now(timezone.utc),
+                    "completed_at": datetime.now(),
                     "agent_run_id": agent_run_id,
                 },
+            )
+
+    def cancel_run(self, agent_run_id: int) -> None:
+        now = datetime.now()
+        with self.engine.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE agent_runs SET run_status = 'CANCELLED', completed_at = :now "
+                    "WHERE agent_run_id = :agent_run_id"
+                ),
+                {"now": now, "agent_run_id": agent_run_id},
+            )
+            connection.execute(
+                text(
+                    """
+                    UPDATE missions SET mission_status = 'CANCELLED', completed_at = :now
+                    WHERE mission_id = (
+                        SELECT mission_id FROM agent_runs WHERE agent_run_id = :agent_run_id
+                    )
+                    """
+                ),
+                {"now": now, "agent_run_id": agent_run_id},
             )
 
     def save_decision_package(
@@ -581,6 +753,17 @@ class AgentRepository:
                 ),
                 {"mission_id": mission.mission_id},
             ).mappings().all()
+            progress = connection.execute(
+                text(
+                    """
+                    SELECT audit_event_id, event_payload, occurred_at
+                    FROM agent_audit_events
+                    WHERE mission_id = :mission_id AND event_type = 'PROGRESS'
+                    ORDER BY audit_event_id
+                    """
+                ),
+                {"mission_id": mission.mission_id},
+            ).mappings().all()
 
         for row in runs:
             events.append(
@@ -671,6 +854,20 @@ class AgentRepository:
                     title=row["title"],
                     status=row["artifact_type"],
                     occurred_at=row["created_at"],
+                )
+            )
+        for row in progress:
+            payload = row["event_payload"]
+            if isinstance(payload, str):
+                payload = json.loads(payload)
+            events.append(
+                TimelineEvent(
+                    event_id=f"progress:{row['audit_event_id']}",
+                    event_type="PROGRESS",
+                    title=str(payload.get("title", "Agent进度")),
+                    status=str(payload.get("status", "RUNNING")),
+                    occurred_at=row["occurred_at"],
+                    details=payload,
                 )
             )
         events.sort(key=lambda item: (item.occurred_at, item.event_id))

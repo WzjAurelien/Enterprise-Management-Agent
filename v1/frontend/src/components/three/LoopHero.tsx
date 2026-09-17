@@ -132,9 +132,15 @@ export function LoopHero({
                 </span>
               </button>
             ) : null}
-            <a href="#cockpit" className="btn-ghost">
+            <button
+              type="button"
+              onClick={() =>
+                document.getElementById("cockpit")?.scrollIntoView({ behavior: "smooth" })
+              }
+              className="btn-ghost"
+            >
               查看经营驾驶舱
-            </a>
+            </button>
           </motion.div>
 
           <motion.dl

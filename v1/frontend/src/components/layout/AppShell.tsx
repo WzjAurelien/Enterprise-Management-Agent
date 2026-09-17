@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 
 import { probeBackend } from "@/api/channel";
-import { resetDemoData, switchChannel } from "@/api/client";
+import { api, resetDemoData, switchChannel } from "@/api/client";
+import type { DemoAdvanceResult, DemoSandboxState } from "@/api/types";
 import { useChannel } from "@/hooks/useChannel";
 import { EASE } from "@/components/ui/Motion";
 
@@ -97,17 +98,7 @@ export default function AppShell() {
 
       <main className="relative z-10 min-h-screen w-full lg:pl-[15.5rem]">
         <div className="pt-14 lg:pt-0">
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={location.pathname}
-              initial={{ opacity: 0, y: 14 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.42, ease: EASE }}
-            >
-              <Outlet />
-            </motion.div>
-          </AnimatePresence>
+          <Outlet />
         </div>
       </main>
 
@@ -176,10 +167,8 @@ function NavItem({
       {({ isActive }) => (
         <>
           {isActive ? (
-            <motion.span
-              layoutId="nav-active"
+            <span
               className="absolute inset-y-2 left-0 w-[2px] rounded-full bg-amber-core"
-              transition={{ duration: 0.4, ease: EASE }}
             />
           ) : null}
           <span className="block pl-1 text-sm font-medium">{label}</span>
@@ -205,20 +194,26 @@ function ChannelFooter({
   const tone =
     channel.channel === "real"
       ? "text-signal-ok"
-      : channel.channel === "mock"
+      : channel.channel === "sandbox"
         ? "text-amber-glow"
+      : channel.channel === "mock"
+        ? "text-mist-200"
         : "text-mist-300";
   const dot =
     channel.channel === "real"
       ? "bg-signal-ok"
-      : channel.channel === "mock"
+      : channel.channel === "sandbox"
         ? "bg-amber-core"
+      : channel.channel === "mock"
+        ? "bg-mist-300"
         : "bg-mist-300/60";
   const label =
     channel.channel === "real"
-      ? "真实后端"
+      ? "真实连接"
+      : channel.channel === "sandbox"
+        ? "演示沙盒"
       : channel.channel === "mock"
-        ? "演示数据"
+        ? "离线演示"
         : "探测中";
 
   return (
@@ -247,6 +242,48 @@ function ChannelDialog({
   channel: ReturnType<typeof useChannel>;
   onClose: () => void;
 }) {
+  const [sandbox, setSandbox] = useState<DemoSandboxState | null>(null);
+  const [advanceResult, setAdvanceResult] = useState<DemoAdvanceResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (channel.channel !== "sandbox") return;
+    setError(null);
+    api.demoState().then(setSandbox).catch((reason: unknown) => {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    });
+  }, [channel.channel]);
+
+  const advance = async (days: 1 | 7 | 30) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await api.advanceDemo(days, true);
+      setAdvanceResult(result);
+      setSandbox(await api.demoState());
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resetSandbox = async () => {
+    if (!window.confirm("确定恢复演示沙盒到初始日期并删除推进后生成的数据吗？")) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.resetDemoSandbox();
+      setAdvanceResult(null);
+      setSandbox(await api.demoState());
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <motion.div
       initial={{ opacity: 0 }}
@@ -267,16 +304,16 @@ function ChannelDialog({
         <div className="label mb-2">Data Channel</div>
         <h3 className="text-lg font-semibold tracking-tight text-mist-50">数据来源</h3>
         <p className="mt-2 text-sm leading-relaxed text-mist-300">
-          前端默认探测 <span className="num text-mist-100">/health</span>：后端与 MySQL 可用时读取真实接口，
-          否则自动切换到与接口契约一致的演示数据，保证演示不中断。当前状态：
+          真实连接只读企业数据；演示沙盒使用本地麦序数据库，允许推进业务日期并生成可复现的数据变化。
+          后端不可用时仍可切换到离线演示。当前状态：
           <span className="ml-1 text-mist-100">{channel.detail}</span>
         </p>
 
         <div className="mt-5 space-y-2">
           <ChannelOption
             active={channel.channel === "real" && channel.origin === "auto"}
-            title="自动（推荐）"
-            desc="优先真实后端，不可用时回退演示数据"
+            title="自动连接"
+            desc="优先连接后端；不可用时回退到离线演示"
             onClick={() => {
               switchChannel(null);
               onClose();
@@ -285,16 +322,22 @@ function ChannelDialog({
           <ChannelOption
             active={channel.channel === "real" && channel.origin === "manual"}
             title="强制真实后端"
-            desc="需要 FastAPI 与 MySQL 已启动，否则页面会显示请求错误"
+            desc="只读使用当前企业数据库，不允许生成或修改业务数据"
             onClick={() => {
               switchChannel("real");
               onClose();
             }}
           />
           <ChannelOption
+            active={channel.channel === "sandbox"}
+            title="演示沙盒"
+            desc="连接本地模拟 MySQL，可推进日期、生成数据并立即巡查"
+            onClick={() => switchChannel("sandbox")}
+          />
+          <ChannelOption
             active={channel.channel === "mock" && channel.origin === "manual"}
-            title="强制演示数据"
-            desc="离线演示与截图时使用，内容与接口结构一致"
+            title="离线演示"
+            desc="不连接数据库，仅用于后端不可用时展示界面"
             onClick={() => {
               switchChannel("mock");
               onClose();
@@ -302,17 +345,60 @@ function ChannelDialog({
           />
         </div>
 
+        {channel.channel === "sandbox" ? (
+          <div className="mt-5 border-t border-white/[0.08] pt-5">
+            <div className="flex items-end justify-between gap-4">
+              <div>
+                <div className="text-xs text-mist-300">当前模拟日期</div>
+                <div className="mt-1 text-xl font-semibold text-mist-50">
+                  {sandbox?.simulation_date ?? "读取中"}
+                </div>
+              </div>
+              <div className="text-right text-xs leading-relaxed text-mist-300">
+                每次推进都会生成确定性业务事件<br />并自动运行经营巡查
+              </div>
+            </div>
+            <div className="mt-4 grid grid-cols-3 gap-2">
+              {([1, 7, 30] as const).map((days) => (
+                <button
+                  key={days}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void advance(days)}
+                  className="btn-ghost min-h-11 px-2 disabled:cursor-wait disabled:opacity-50"
+                >
+                  推进 {days} 天
+                </button>
+              ))}
+            </div>
+            {advanceResult ? (
+              <div className="mt-3 text-xs leading-relaxed text-mist-200">
+                已推进到 {advanceResult.to_date}；新增订单 {advanceResult.generated_counts.sales_orders ?? 0} 个、
+                库存批次 {advanceResult.generated_counts.inventory_lots ?? 0} 个、采购单 {advanceResult.generated_counts.purchase_orders ?? 0} 个、
+                发票 {advanceResult.generated_counts.invoices ?? 0} 张、投诉 {advanceResult.generated_counts.quality_complaints ?? 0} 条。
+                巡查状态：{advanceResult.monitoring_status ?? "未运行"}。
+              </div>
+            ) : null}
+            {error ? <div className="mt-3 text-xs text-signal-risk">{error}</div> : null}
+          </div>
+        ) : null}
+
         <div className="mt-6 flex items-center justify-between gap-3">
           <button
             type="button"
+            disabled={busy}
             onClick={() => {
-              resetDemoData();
-              window.location.reload();
+              if (channel.channel === "sandbox") {
+                void resetSandbox();
+              } else {
+                resetDemoData();
+                window.location.reload();
+              }
             }}
             className="font-mono text-2xs uppercase tracking-[0.14em] text-mist-300 transition-colors duration-300 hover:text-signal-risk"
             title="清空本地演示任务与会话，恢复到初始演示状态"
           >
-            重置演示数据
+            {channel.channel === "sandbox" ? "重置演示沙盒" : "重置离线演示"}
           </button>
           <button type="button" onClick={onClose} className="btn-ghost">
             关闭

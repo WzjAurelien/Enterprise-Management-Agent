@@ -233,6 +233,6 @@ class AgentInvestigationResult(BaseModel):
     answer: GroundedAnswer
     solution_portfolio: SolutionPortfolio | None = None
     risk_assessments: list[SolutionRiskAssessment] = Field(default_factory=list)
-    # 方案生成降级时记录原因：调查本身成功、证据可用，只是没有候选方案。
-    # 前端据此提示"方案生成失败但发现可用"，而不是显示成整次任务失败。
+    # 方案生成降级时记录原始原因；系统仍可交付确定性的只读备选方案。
+    # 前端据此明确标注方案来源，而不是显示成整次任务失败。
     solution_portfolio_error: str | None = None

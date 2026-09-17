@@ -397,11 +397,19 @@ def test_solution_failure_degrades_instead_of_failing_the_run() -> None:
     assert result.validation.passed is True
     assert len(result.observations) == 1
     assert len(result.answer.findings) == 1
-    # 方案为空，但原因被记录下来，且不会写决策包
-    assert result.solution_portfolio is None
-    assert result.risk_assessments == []
+    # 模型方案不可用时仍形成两套只读备选，并保存降级原因与风险分级
+    assert result.solution_portfolio is not None
+    assert len(result.solution_portfolio.candidates) == 2
+    recommended = result.solution_portfolio.candidates[0]
+    assert recommended.solution_key == "priority_action_drafts"
+    assert recommended.actions
+    assert all(action.owner_role for action in recommended.actions)
+    assert all(action.time_window for action in recommended.actions)
+    assert all(action.completion_criteria for action in recommended.actions)
+    assert len(result.risk_assessments) == 2
     assert result.solution_portfolio_error is not None
     assert "extra_forbidden" in result.solution_portfolio_error
+    assert repository.decision_packages, "降级方案也应写入决策包"
     # 运行被记为成功，而不是失败
     assert repository.finished, "运行应当正常收尾"
     assert repository.failed == []

@@ -6,7 +6,7 @@ import { api } from "@/api/client";
 import type {
   ConversationSession,
   ConversationSessionSummary,
-  TimelineEvent,
+  MissionRead,
 } from "@/api/types";
 import { useChannel } from "@/hooks/useChannel";
 import { useMissionPoll, type ActiveMission } from "@/hooks/useMissionPoll";
@@ -14,11 +14,15 @@ import { useMissionResume } from "@/hooks/useMissionResume";
 import { EASE, LiveDot } from "@/components/ui/Motion";
 import { EmptyState, LoadingRows, Panel, StatusChip, ToneChip } from "@/components/ui/Card";
 import { EvidenceDrawer } from "@/components/mission/EvidenceDrawer";
-import { MissionInspector, RunSummaryStrip } from "@/components/mission/MissionInspector";
+import { MissionInspector } from "@/components/mission/MissionInspector";
 import {
+  DECISION_LABEL,
+  DOMAIN_LABEL,
+  SEVERITY_TONE,
   formatClock,
   formatDuration,
-  formatNumber,
+  presentFinding,
+  PRIORITY_META,
   relativeTime,
   statusMeta,
 } from "@/lib/format";
@@ -39,11 +43,17 @@ export default function AssistantPage() {
   const [sessions, setSessions] = useState<ConversationSessionSummary[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(true);
   const [nextCursor, setNextCursor] = useState<number | null>(null);
+  const [monitorMissions, setMonitorMissions] = useState<MissionRead[]>([]);
+  const [monitorLoading, setMonitorLoading] = useState(true);
+  const [sidebarSection, setSidebarSection] = useState<"conversations" | "monitoring">(
+    "conversations",
+  );
   const [session, setSession] = useState<ConversationSession | null>(null);
   const [draft, setDraft] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(false);
   const [focusEvidence, setFocusEvidence] = useState<string | null>(null);
   const [inspectorTab, setInspectorTab] = useState<"plan" | "findings" | "solutions" | "risk" | "timeline">(
     "plan",
@@ -75,17 +85,32 @@ export default function AssistantPage() {
     }
   }, []);
 
-  useEffect(() => {
-    void loadSessions();
-  }, [loadSessions]);
+  const loadMonitorMissions = useCallback(async () => {
+    setMonitorLoading(true);
+    try {
+      const page = await api.missions({ source_type: "MONITOR", limit: 20 });
+      setMonitorMissions(page.items);
+    } catch {
+      setMonitorMissions([]);
+    } finally {
+      setMonitorLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
+    if (channel.channel === "checking") return;
+    void loadSessions();
+    void loadMonitorMissions();
+  }, [loadMonitorMissions, loadSessions, channel.channel]);
+
+  useEffect(() => {
+    if (channel.channel === "checking") return;
     if (sessionParam) {
       void loadSession(sessionParam);
     } else {
       setSession(null);
     }
-  }, [sessionParam, loadSession]);
+  }, [sessionParam, loadSession, channel.channel]);
 
   const { active, start, reload, reset } = useMissionPoll((settled) => {
     void loadSessions();
@@ -100,6 +125,7 @@ export default function AssistantPage() {
   // 注意：用户切换会话时 URL 上的 mission 参数会被清掉（见会话列表点击处），
   // 否则这里会用旧参数的结论覆盖新会话的面板，出现"面板像上一个任务"的错乱。
   useEffect(() => {
+    if (channel.channel === "checking") return;
     if (!missionParam || active?.missionNo === missionParam) return;
     let cancelled = false;
     void (async () => {
@@ -110,6 +136,7 @@ export default function AssistantPage() {
           api.missionTimeline(missionParam).catch(() => null),
         ]);
         if (cancelled) return;
+        setSidebarSection(mission.source_type === "MONITOR" ? "monitoring" : "conversations");
         setResolvedMission({
           missionNo: missionParam,
           sessionId: sessionParam ?? "",
@@ -129,7 +156,7 @@ export default function AssistantPage() {
     return () => {
       cancelled = true;
     };
-  }, [missionParam, sessionParam, active?.missionNo]);
+  }, [missionParam, sessionParam, active?.missionNo, channel.channel]);
 
   const displayed: ActiveMission | null = active ?? resolvedMission;
   const hasMission = Boolean(displayed && !displayed.lookupMissed);
@@ -338,30 +365,20 @@ export default function AssistantPage() {
     setDrawerOpen(true);
   }, []);
 
-  const timelineSummary = useMemo(() => {
-    const events: TimelineEvent[] = displayed?.timeline?.events ?? [];
-    const tools = events.filter((event) => event.event_type === "TOOL_INVOCATION").length;
-    const plans = new Set(
-      events.filter((event) => event.event_type === "PLAN_CREATED").map((event) => event.title),
-    ).size;
-    return { tools, plans };
-  }, [displayed?.timeline]);
-
   return (
     <div className="flex h-[100dvh] flex-col">
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.06] px-6 py-5">
         <div className="min-w-0">
-          <div className="label mb-1.5">Operations Assistant</div>
           <h1 className="text-xl font-semibold tracking-tightest text-mist-50">经营助手</h1>
-          <p className="mt-1 text-xs text-mist-300">
-            异步提交长任务 → 轮询任务状态 → 读取结果与时间线。历史对话只用于理解指代，经营事实每轮重新查询数据库。
+          <p className="mt-1.5 text-sm text-mist-300">
+            询问经营问题，查看数据结论和处理建议。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {channel.channel === "mock" ? (
-            <ToneChip label="演示数据通道" tone="warn" />
+            <ToneChip label="演示数据" tone="warn" />
           ) : (
-            <ToneChip label="真实后端通道" tone="ok" />
+            <ToneChip label="数据已连接" tone="ok" />
           )}
           <button
             type="button"
@@ -379,65 +396,144 @@ export default function AssistantPage() {
         </div>
       </header>
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[16rem_minmax(0,1fr)] xl:grid-cols-[16rem_minmax(0,1fr)_28rem]">
-        {/* 会话列表 */}
+      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[14rem_minmax(0,1fr)]">
+        {/* 对话历史与巡查结果 */}
         <aside className="hidden min-h-0 flex-col border-r border-white/[0.06] lg:flex">
+          <div className="border-b border-white/[0.06] px-3 py-3">
+            <div className="grid grid-cols-2 gap-1 rounded-lg border border-white/[0.07] bg-black/10 p-1">
+              <button
+                type="button"
+                aria-pressed={sidebarSection === "conversations"}
+                onClick={() => setSidebarSection("conversations")}
+                className={`rounded-md px-2 py-2 text-sm font-medium transition-colors ${
+                  sidebarSection === "conversations"
+                    ? "bg-white/[0.09] text-mist-50 shadow-sm"
+                    : "text-mist-300 hover:bg-white/[0.04] hover:text-mist-100"
+                }`}
+              >
+                对话历史
+              </button>
+              <button
+                type="button"
+                aria-pressed={sidebarSection === "monitoring"}
+                onClick={() => setSidebarSection("monitoring")}
+                className={`rounded-md px-2 py-2 text-sm font-medium transition-colors ${
+                  sidebarSection === "monitoring"
+                    ? "bg-white/[0.09] text-mist-50 shadow-sm"
+                    : "text-mist-300 hover:bg-white/[0.04] hover:text-mist-100"
+                }`}
+              >
+                巡查结果
+              </button>
+            </div>
+          </div>
           <div className="flex items-center justify-between px-4 py-3">
-            <span className="label">会话</span>
+            <span className="text-sm font-medium text-mist-200">
+              {sidebarSection === "conversations" ? "最近对话" : "最近巡查"}
+            </span>
             <button
               type="button"
-              onClick={() => void loadSessions()}
-              className="font-mono text-2xs uppercase tracking-[0.14em] text-mist-300 transition-colors hover:text-mist-100"
+              onClick={() =>
+                void (sidebarSection === "conversations" ? loadSessions() : loadMonitorMissions())
+              }
+              className="text-xs text-mist-300 transition-colors hover:text-mist-100"
             >
               刷新
             </button>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
-            {sessionsLoading && sessions.length === 0 ? (
+            {sidebarSection === "conversations" ? (
+              <>
+                {sessionsLoading && sessions.length === 0 ? (
+                  <LoadingRows rows={3} />
+                ) : sessions.length === 0 ? (
+                  <p className="px-2 py-4 text-xs leading-relaxed text-mist-300">
+                    暂无对话。提出第一个经营问题后，对话会保存在这里。
+                  </p>
+                ) : (
+                  <ul className="space-y-1.5">
+                    {sessions.map((item) => (
+                      <li key={item.session_id}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            reset();
+                            setResolvedMission(null);
+                            setParams({ session: item.session_id }, { replace: true });
+                          }}
+                          className={`w-full rounded-xl border px-3 py-2.5 text-left transition-all duration-300 ease-silk ${
+                            session?.session_id === item.session_id
+                              ? "border-amber-core/40 bg-amber-core/[0.08]"
+                              : "border-white/[0.06] bg-white/[0.02] hover:border-white/[0.13] hover:bg-white/[0.04]"
+                          }`}
+                        >
+                          <span className="line-clamp-2 text-sm leading-snug text-mist-100">
+                            {item.title || "未命名会话"}
+                          </span>
+                          <span className="mt-1.5 block text-xs text-mist-300/70">
+                            {item.turn_count} 轮 · {relativeTime(item.updated_at)}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {nextCursor !== null ? (
+                  <button
+                    type="button"
+                    onClick={() => void loadSessions(nextCursor)}
+                    className="mt-3 w-full rounded-xl border border-white/[0.07] bg-white/[0.02] px-3 py-2 text-xs text-mist-200 transition-all hover:border-white/[0.15] hover:bg-white/[0.05]"
+                  >
+                    加载更多对话
+                  </button>
+                ) : null}
+              </>
+            ) : monitorLoading && monitorMissions.length === 0 ? (
               <LoadingRows rows={3} />
-            ) : sessions.length === 0 ? (
+            ) : monitorMissions.length === 0 ? (
               <p className="px-2 py-4 text-xs leading-relaxed text-mist-300">
-                暂无会话。提出第一个经营问题后，这里会记录每一轮任务与证据编号。
+                暂无巡查结果。定时巡查或手动巡查完成后，结果会显示在这里。
               </p>
             ) : (
               <ul className="space-y-1.5">
-                {sessions.map((item) => (
-                  <li key={item.session_id}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        reset();
-                        setResolvedMission(null);
-                        setParams({ session: item.session_id }, { replace: true });
-                      }}
-                      className={`w-full rounded-xl border px-3 py-2.5 text-left transition-all duration-300 ease-silk ${
-                        session?.session_id === item.session_id
-                          ? "border-amber-core/40 bg-amber-core/[0.08]"
-                          : "border-white/[0.06] bg-white/[0.02] hover:border-white/[0.13] hover:bg-white/[0.04]"
-                      }`}
-                    >
-                      <span className="line-clamp-2 text-xs leading-snug text-mist-100">
-                        {item.title || "未命名会话"}
-                      </span>
-                      <span className="mt-1.5 flex items-center justify-between">
-                        <span className="num text-[10px] text-mist-300/70">
-                          {item.turn_count} 轮 · {relativeTime(item.updated_at)}
+                {monitorMissions.map((item) => {
+                  const itemStatus = statusMeta(item.mission_status);
+                  const itemPriority = PRIORITY_META[item.priority];
+                  return (
+                    <li key={item.mission_no}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          reset();
+                          setSession(null);
+                          setResolvedMission(null);
+                          setParams({ mission: item.mission_no }, { replace: true });
+                        }}
+                        className={`w-full rounded-xl border px-3 py-3 text-left transition-all duration-300 ease-silk ${
+                          missionParam === item.mission_no
+                            ? "border-amber-core/40 bg-amber-core/[0.08]"
+                            : "border-white/[0.06] bg-white/[0.02] hover:border-white/[0.13] hover:bg-white/[0.04]"
+                        }`}
+                      >
+                        <span className="line-clamp-2 text-sm font-medium leading-snug text-mist-100">
+                          {item.title || "经营巡查"}
                         </span>
-                      </span>
-                    </button>
-                  </li>
-                ))}
+                        <span className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                          <span className={itemStatus.tone === "danger" ? "text-red-300" : "text-mist-200"}>
+                            {itemStatus.label}
+                          </span>
+                          <span className="text-mist-300/50">·</span>
+                          <span className="text-mist-300">{itemPriority.label}优先级</span>
+                        </span>
+                        <span className="mt-1.5 block text-xs text-mist-300/70">
+                          {relativeTime(item.created_at)}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             )}
-            {nextCursor !== null ? (
-              <button
-                type="button"
-                onClick={() => void loadSessions(nextCursor)}
-                className="mt-3 w-full rounded-xl border border-white/[0.07] bg-white/[0.02] px-3 py-2 text-xs text-mist-200 transition-all hover:border-white/[0.15] hover:bg-white/[0.05]"
-              >
-                加载更多会话
-              </button>
-            ) : null}
           </div>
         </aside>
 
@@ -449,7 +545,16 @@ export default function AssistantPage() {
                 <WelcomePanel onPick={(question) => void submit(question)} />
               ) : (
                 <div className="space-y-5">
-                  {messages.map((message) => (
+                  {messages
+                    .filter(
+                      (message) =>
+                        !(
+                          message.role.toUpperCase() === "ASSISTANT" &&
+                          message.mission_no &&
+                          message.mission_no === displayed?.missionNo
+                        ),
+                    )
+                    .map((message) => (
                     <ChatBubble
                       key={`${message.message_id}-${message.turn_no}`}
                       role={message.role}
@@ -468,7 +573,7 @@ export default function AssistantPage() {
                         setInspectorTab("timeline");
                       }}
                     />
-                  ))}
+                    ))}
 
                   {hasMission && displayed ? (
                     <MissionStatusCard
@@ -476,11 +581,10 @@ export default function AssistantPage() {
                       elapsed={elapsed}
                       settledDuration={settledDuration}
                       result={displayed.result}
-                      timelineSummary={timelineSummary}
                       onReload={reload}
-                      onOpenEvidence={() => openEvidence()}
                       onSelectTab={(tab) => {
                         setInspectorTab(tab);
+                        setDetailOpen(true);
                         setParams(
                           session
                             ? { session: session.session_id, mission: displayed.missionNo }
@@ -519,7 +623,7 @@ export default function AssistantPage() {
                     type="button"
                     disabled={submitting || running}
                     onClick={() => void submit(suggestion)}
-                    className="rounded-full border border-white/[0.08] bg-white/[0.02] px-3 py-1.5 text-[11px] text-mist-300 transition-all duration-300 ease-silk hover:border-amber-core/35 hover:bg-amber-core/[0.07] hover:text-amber-glow disabled:cursor-not-allowed disabled:opacity-40"
+                    className="rounded-full border border-white/[0.08] bg-white/[0.02] px-3 py-1.5 text-xs text-mist-300 transition-all duration-300 ease-silk hover:border-amber-core/35 hover:bg-amber-core/[0.07] hover:text-amber-glow disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     {suggestion}
                   </button>
@@ -541,9 +645,6 @@ export default function AssistantPage() {
                   className="field pr-32"
                 />
                 <div className="absolute bottom-3 right-3 flex items-center gap-2">
-                  <span className="hidden font-mono text-[10px] uppercase tracking-[0.12em] text-mist-300/60 sm:block">
-                    ⌘/Ctrl + Enter
-                  </span>
                   <button
                     type="button"
                     disabled={submitting || running || !draft.trim()}
@@ -558,34 +659,16 @@ export default function AssistantPage() {
           </div>
         </section>
 
-        {/* 调查过程面板 */}
-        <aside className="hidden min-h-0 flex-col border-l border-white/[0.06] xl:flex">
-          <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
-            <span className="label">调查过程</span>
-            {hasMission && displayed ? (
-              <span className="num text-2xs text-mist-300/70">{displayed.missionNo}</span>
-            ) : null}
-          </div>
-          <div className="min-h-0 flex-1">
-            {hasMission && displayed ? (
-              <MissionInspector
-                result={displayed.result?.latest_run?.result ?? null}
-                timeline={displayed.timeline}
-                loading={running}
-                defaultTab={inspectorTab}
-                onOpenEvidence={openEvidence}
-              />
-            ) : (
-              <div className="p-4">
-                <EmptyState
-                  title="尚未选择任务"
-                  description="提交经营问题或从会话历史中选择一条记录，即可查看计划版本、工具轨迹与证据链。"
-                />
-              </div>
-            )}
-          </div>
-        </aside>
       </div>
+
+      <MissionDetailDrawer
+        open={detailOpen}
+        active={hasMission ? displayed : null}
+        running={running}
+        tab={inspectorTab}
+        onOpenEvidence={openEvidence}
+        onClose={() => setDetailOpen(false)}
+      />
 
       <EvidenceDrawer
         open={drawerOpen}
@@ -606,13 +689,11 @@ function WelcomePanel({ onPick }: { onPick: (question: string) => void }) {
       className="mx-auto max-w-3xl"
     >
       <Panel className="overflow-hidden">
-        <div className="label mb-2">Start Here</div>
-        <h2 className="text-lg font-semibold tracking-tight text-mist-50">
-          用一个模糊的经营目标开始
+        <h2 className="text-xl font-semibold tracking-tight text-mist-50">
+          想先看哪件事？
         </h2>
         <p className="mt-2 text-sm leading-relaxed text-mist-300">
-          Agent 会自行拆解计划、调用受控工具取证、在证据不足时重规划，并在生成方案后按风险决定
-          自动处理还是提交审批。下面这些问题都可以直接提交。
+          选择一个常见问题，或在下方直接提问。
         </p>
         <div className="mt-5 grid gap-2 sm:grid-cols-2">
           {SUGGESTIONS.map((suggestion, index) => (
@@ -625,32 +706,17 @@ function WelcomePanel({ onPick }: { onPick: (question: string) => void }) {
               transition={{ duration: 0.44, ease: EASE, delay: 0.1 + index * 0.05 }}
               className="group rounded-xl border border-white/[0.07] bg-white/[0.02] px-4 py-3.5 text-left transition-all duration-400 ease-silk hover:border-amber-core/35 hover:bg-amber-core/[0.06]"
             >
-              <span className="block text-xs leading-relaxed text-mist-200 group-hover:text-mist-50">
+              <span className="block text-sm leading-relaxed text-mist-200 group-hover:text-mist-50">
                 {suggestion}
-              </span>
-              <span className="mt-2 block font-mono text-[10px] uppercase tracking-[0.14em] text-mist-300/60 group-hover:text-amber-glow">
-                提交 →
               </span>
             </motion.button>
           ))}
         </div>
       </Panel>
 
-      <div className="mt-4 grid gap-3 sm:grid-cols-3">
-        {[
-          { title: "只读接入", desc: "只查询 agent_* 视图，不修改任何业务表" },
-          { title: "证据约束", desc: "关键结论必须绑定证据编号，覆盖率 100%" },
-          { title: "风险门控", desc: "L2/L3 动作在人工审批前不可执行" },
-        ].map((item) => (
-          <div
-            key={item.title}
-            className="rounded-xl border border-white/[0.06] bg-white/[0.015] px-4 py-3.5"
-          >
-            <div className="text-xs font-medium text-mist-100">{item.title}</div>
-            <div className="mt-1 text-[11px] leading-relaxed text-mist-300">{item.desc}</div>
-          </div>
-        ))}
-      </div>
+      <p className="mt-4 px-1 text-sm leading-relaxed text-mist-300">
+        当前只查询企业数据；涉及库存、客户或排产变更时，需要负责人确认。
+      </p>
     </motion.div>
   );
 }
@@ -714,7 +780,7 @@ function ChatBubble({
           ) : null}
         </div>
         <div
-          className={`mt-1.5 flex items-center gap-3 text-[10px] text-mist-300/60 ${
+          className={`mt-1.5 flex items-center gap-3 text-xs text-mist-300/60 ${
             isUser ? "justify-end" : ""
           }`}
         >
@@ -723,9 +789,9 @@ function ChatBubble({
             <button
               type="button"
               onClick={() => onOpenMission(missionNo)}
-              className="num transition-colors hover:text-amber-glow"
+              className="transition-colors hover:text-amber-glow"
             >
-              {missionNo}
+              查看任务记录
             </button>
           ) : null}
         </div>
@@ -734,13 +800,12 @@ function ChatBubble({
   );
 }
 
-const STAGE_HINTS = [
-  "正在理解目标与约束",
-  "正在生成调查计划",
-  "正在调用受控工具取证",
-  "正在校验约束与证据",
-  "正在生成候选方案",
-  "正在计算风险等级",
+const PROGRESS_PHASES = [
+  { key: "UNDERSTAND", label: "理解问题" },
+  { key: "PLAN", label: "制定计划" },
+  { key: "INVESTIGATE", label: "查询与核验" },
+  { key: "SYNTHESIZE", label: "整理结论" },
+  { key: "RISK_REVIEW", label: "风险审查" },
 ];
 
 function MissionStatusCard({
@@ -748,125 +813,272 @@ function MissionStatusCard({
   elapsed,
   settledDuration,
   result,
-  timelineSummary,
   onReload,
-  onOpenEvidence,
   onSelectTab,
 }: {
   active: ActiveMission;
   elapsed: number;
   settledDuration: number | null;
   result: ActiveMission["result"];
-  timelineSummary: { tools: number; plans: number };
   onReload: () => void;
-  onOpenEvidence: () => void;
   onSelectTab: (tab: "plan" | "findings" | "solutions" | "risk" | "timeline") => void;
 }) {
   const meta = statusMeta(active.status);
   const running = meta.running;
   const payload = result?.latest_run?.result ?? null;
-  const hintIndex = Math.min(Math.floor(elapsed / 4000), STAGE_HINTS.length - 1);
+  const progressEvents = (active.timeline?.events ?? []).filter(
+    (event) => event.event_type === "PROGRESS",
+  );
+  const planEvent = [...(active.timeline?.events ?? [])]
+    .reverse()
+    .find((event) => event.event_type === "PLAN_CREATED");
+  const planSteps = (active.timeline?.events ?? []).filter(
+    (event) =>
+      event.event_type === "PLAN_STEP" &&
+      !String(event.details.step_key ?? "").startsWith("runtime_"),
+  );
+  const latestProgress = progressEvents.at(-1) ?? null;
+  const latestPhase = String(latestProgress?.details.phase ?? "UNDERSTAND");
+  const normalizedPhase = latestPhase === "VALIDATE" ? "INVESTIGATE" : latestPhase === "SOLUTIONS" || latestPhase === "DELIVER" ? "RISK_REVIEW" : latestPhase;
+  const currentPhaseIndex = Math.max(
+    PROGRESS_PHASES.findIndex((phase) => phase.key === normalizedPhase),
+    0,
+  );
+  const priorityFindings = payload?.answer.findings.slice(0, 3) ?? [];
+  const recommended = payload?.solution_portfolio?.candidates.find(
+    (candidate) => candidate.solution_key === payload.solution_portfolio?.recommended_solution_key,
+  );
+  const recommendedRisk = payload?.risk_assessments.find(
+    (assessment) => assessment.solution_key === recommended?.solution_key,
+  );
 
   return (
     <motion.div
       initial={{ opacity: 0, y: 16 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.5, ease: EASE }}
-      className="rounded-2xl border border-amber-core/20 bg-gradient-to-b from-amber-core/[0.06] to-transparent p-5"
+      className="border-y border-white/[0.08] py-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
           <StatusChip status={active.status} />
-          <span className="num text-2xs text-mist-300/70">{active.missionNo}</span>
           {active.timedOut ? <ToneChip label="轮询已暂停" tone="warn" /> : null}
         </div>
         <div className="flex items-center gap-3">
           {running ? (
-            <span className="num flex items-center gap-2 text-2xs text-mist-300">
+            <span className="flex items-center gap-2 text-xs text-mist-300">
               <LiveDot />
               已耗时 {formatDuration(elapsed)}
             </span>
           ) : (
-            <span className="num text-2xs text-mist-300">
+            <span className="text-xs text-mist-300">
               用时 {formatDuration(settledDuration ?? undefined)}
             </span>
           )}
-          <button type="button" onClick={onReload} className="btn-ghost px-3 py-1.5 text-[11px]">
-            {running ? "手动刷新" : "重新读取"}
-          </button>
+          {running ? (
+            <button type="button" onClick={onReload} className="btn-ghost px-3 py-1.5 text-[11px]">
+              刷新
+            </button>
+          ) : null}
         </div>
       </div>
 
       {running ? (
-        <div className="mt-4">
-          <div className="flex items-center justify-between text-xs text-mist-200">
-            <span className="flex items-center gap-2">
-              <span className="h-1.5 w-1.5 animate-breathe rounded-full bg-amber-core" />
-              {STAGE_HINTS[hintIndex]}
-            </span>
-            <span className="num text-2xs text-mist-300/70">
-              计划 v{active.mission?.current_plan_version ?? 1} · 工具 {timelineSummary.tools} 次
-            </span>
+        <div className="mt-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-semibold text-mist-50">
+                {latestProgress?.title ?? "正在启动经营调查"}
+              </h2>
+              <p className="mt-1.5 text-xs leading-relaxed text-mist-300">
+                {String(latestProgress?.details.summary ?? "正在读取任务约束并准备调查计划。")}
+              </p>
+            </div>
           </div>
-          <div className="mt-3 h-1 w-full overflow-hidden rounded-full bg-white/[0.07]">
-            <div className="h-full w-1/3 animate-sweep rounded-full bg-gradient-to-r from-transparent via-amber-core/80 to-transparent" />
+
+          <div className="mt-5 grid grid-cols-5 gap-1.5">
+            {PROGRESS_PHASES.map((phase, index) => {
+              const done = index < currentPhaseIndex;
+              const current = index === currentPhaseIndex;
+              return (
+                <div key={phase.key} className="min-w-0">
+                  <div
+                    className={`h-1 rounded-full ${
+                      done ? "bg-signal-ok" : current ? "bg-amber-core" : "bg-white/[0.08]"
+                    }`}
+                  />
+                  <div className={`mt-2 truncate text-xs ${current ? "text-mist-100" : "text-mist-300/70"}`}>
+                    {phase.label}
+                  </div>
+                </div>
+              );
+            })}
           </div>
-          <p className="mt-3 text-[11px] leading-relaxed text-mist-300">
-            后端正在后台运行调查；页面每 2.5 秒轮询一次任务状态，进入终态后自动停止。
-          </p>
-        </div>
-      ) : payload ? (
-        <div className="mt-4 space-y-3">
-          <RunSummaryStrip
-            result={payload}
-            durationMs={result?.latest_run?.model_latency_ms}
-          />
-          <p className="text-sm leading-relaxed text-mist-100">{payload.answer.summary}</p>
-          <div className="flex flex-wrap items-center gap-2">
-            {payload.answer.findings.slice(0, 4).map((finding) => (
-              <span
-                key={finding.statement}
-                className="num rounded-full border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-[10px] text-mist-300"
-              >
-                {finding.domain} · {finding.evidence_numbers.length} 证据
-              </span>
+
+          {planEvent ? (
+            <div className="mt-5 rounded-xl border border-white/[0.08] bg-white/[0.02] p-4">
+              <div className="text-sm font-semibold text-mist-100">调查计划</div>
+              <p className="mt-2 line-clamp-3 text-sm leading-relaxed text-mist-300">
+                {String(planEvent.details.summary ?? "调查计划已生成。")}
+              </p>
+              {planSteps.length ? (
+                <ol className="mt-3 flex flex-wrap gap-2">
+                  {planSteps.map((step, index) => (
+                    <li
+                      key={step.event_id}
+                      className="rounded-lg border border-white/[0.07] bg-ink-900/40 px-2.5 py-1.5 text-xs text-mist-200"
+                    >
+                      {index + 1}. {step.title}
+                    </li>
+                  ))}
+                </ol>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div className="mt-5 space-y-2">
+            {progressEvents.slice(-3).map((event) => (
+              <div key={event.event_id} className="flex items-start justify-between gap-4 text-sm">
+                <span className="min-w-0 text-mist-300">
+                  <span className="mr-2 text-signal-ok">✓</span>
+                  {event.title}
+                </span>
+                <span className="num shrink-0 text-mist-300/60">{formatClock(event.occurred_at)}</span>
+              </div>
             ))}
           </div>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => onSelectTab("findings")} className="btn-ghost px-3 py-1.5 text-xs">
-              证据发现
+
+          <div className="mt-5 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => onSelectTab("plan")}
+              className="btn-ghost px-3 py-2 text-sm"
+            >
+              查看调查计划
             </button>
-            <button type="button" onClick={() => onSelectTab("solutions")} className="btn-ghost px-3 py-1.5 text-xs">
-              候选方案
-            </button>
-            <button type="button" onClick={() => onSelectTab("risk")} className="btn-ghost px-3 py-1.5 text-xs">
-              风险门控
-            </button>
-            <button type="button" onClick={onOpenEvidence} className="btn-primary px-3 py-1.5 text-xs">
-              查看证据链
+            <button
+              type="button"
+              onClick={() => onSelectTab("timeline")}
+              className="btn-ghost px-3 py-2 text-sm"
+            >
+              查看全部过程
             </button>
           </div>
+        </div>
+      ) : payload ? (
+        <div className="mt-5">
+          <div className="border-b border-white/[0.08] pb-5">
+            <h2 className="text-xl font-bold leading-snug text-mist-50">
+              当前有 {priorityFindings.length} 项经营问题需要优先关注
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed text-mist-300">{payload.answer.summary}</p>
+          </div>
+
+          <div>
+            {priorityFindings.map((finding, index) => {
+              const presentation = presentFinding(finding, payload.observations);
+              return (
+                <article
+                  key={`${finding.domain}-${finding.statement}`}
+                  className="grid gap-3 border-b border-white/[0.07] py-5 sm:grid-cols-[2rem_minmax(0,1fr)_auto]"
+                >
+                  <span className="pt-0.5 text-sm font-semibold text-mist-300/70">{index + 1}</span>
+                  <div>
+                    <h3 className="text-base font-bold leading-relaxed text-mist-50">
+                      {presentation.title}
+                    </h3>
+                    <p className="mt-1.5 text-sm leading-relaxed text-mist-200">
+                      {presentation.description}
+                    </p>
+                    <p className="mt-2 text-sm font-medium text-signal-risk">
+                      {presentation.severity}
+                      {presentation.metric ? ` · ${presentation.metric}` : ""}
+                    </p>
+                    <p className="mt-3 text-sm leading-relaxed text-mist-300">
+                      <span className="font-semibold text-mist-100">建议：</span>
+                      {finding.recommended_action}
+                    </p>
+                  </div>
+                  <ToneChip
+                    label={`${DOMAIN_LABEL[finding.domain] ?? finding.domain} · ${finding.evidence_numbers.length}项证据`}
+                    tone={SEVERITY_TONE[finding.severity] ?? "idle"}
+                    className="self-start justify-self-start whitespace-nowrap sm:justify-self-end"
+                  />
+                </article>
+              );
+            })}
+          </div>
+
+          {recommended ? (
+            <div className="mt-6 border-l-2 border-amber-core bg-amber-core/[0.055] px-4 py-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-base font-bold text-mist-50">推荐处理方案：{recommended.title}</div>
+                {recommendedRisk ? (
+                  <span className="text-xs font-medium text-signal-risk">
+                    {DECISION_LABEL[recommendedRisk.decision] ?? recommendedRisk.decision}
+                  </span>
+                ) : null}
+              </div>
+              <p className="mt-2 text-sm leading-relaxed text-mist-200">{recommended.summary}</p>
+              {payload?.solution_portfolio?.recommendation_reason ? (
+                <p className="mt-2 text-sm leading-relaxed text-mist-300">
+                  <span className="font-semibold text-mist-100">推荐理由：</span>
+                  {payload.solution_portfolio.recommendation_reason}
+                </p>
+              ) : null}
+              <div className="mt-4 border-t border-white/[0.08] pt-3">
+                <div className="text-sm font-semibold text-mist-100">执行步骤</div>
+                <ol className="mt-3 space-y-3">
+                  {recommended.actions.map((action, index) => (
+                    <li key={`${action.title}-${index}`} className="grid gap-2 sm:grid-cols-[1.5rem_minmax(0,1fr)]">
+                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white/[0.08] text-xs font-semibold text-mist-100">
+                        {index + 1}
+                      </span>
+                      <div>
+                        <div className="text-sm font-semibold leading-relaxed text-mist-50">{action.title}</div>
+                        <p className="mt-1 text-sm leading-relaxed text-mist-300">{action.description}</p>
+                        <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-mist-300">
+                          <span>负责人：{action.owner_role || "待确认"}</span>
+                          <span>时限：{action.time_window || "待确认"}</span>
+                        </div>
+                        <p className="mt-1 text-xs leading-relaxed text-mist-300">
+                          完成标准：{action.completion_criteria || "形成可复核记录并完成内部确认"}
+                        </p>
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            </div>
+          ) : null}
+
+          <div className="mt-5 grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <button type="button" onClick={() => onSelectTab("solutions")} className="btn-primary flex h-11 w-full items-center justify-center px-3 text-center text-sm leading-tight">
+              查看处理方案
+            </button>
+            <button type="button" onClick={() => onSelectTab("timeline")} className="btn-ghost flex h-11 w-full items-center justify-center px-3 text-center text-sm leading-tight">
+              完整任务详情
+            </button>
+            <button type="button" onClick={() => onSelectTab("findings")} className="btn-ghost flex h-11 w-full items-center justify-center px-3 text-center text-sm leading-tight">
+              证据与数据缺口
+            </button>
+          </div>
+
           {active.status === "ACTION_PENDING" ? (
-            <p className="rounded-lg border border-signal-risk/20 bg-signal-risk/[0.06] px-3 py-2.5 text-[11px] leading-relaxed text-signal-risk/90">
-              当前任务以 ACTION_PENDING 结束：方案已生成，等待人工审批或后续执行阶段。这代表调查成功，而不是失败。
+            <p className="mt-4 text-sm leading-relaxed text-mist-300">
+              调查和方案已经完成；涉及库存、客户或排产变更的动作仍需人工审批。
             </p>
           ) : null}
         </div>
       ) : result?.latest_run?.run_status === "FAILED" ? (
         <div className="mt-3 space-y-2">
-          <p className="rounded-lg border border-signal-danger/25 bg-signal-danger/[0.07] px-3 py-2.5 text-[11px] leading-relaxed text-signal-danger">
+          <p className="rounded-lg border border-signal-danger/25 bg-signal-danger/[0.07] px-3 py-2.5 text-sm leading-relaxed text-signal-danger">
             本次调查运行失败，未生成结构化交付物。已完成的工具调用与证据仍保存在审计时间线中，
             可据此判断失败发生在哪一步，或直接重新运行调查。
           </p>
-          {result.latest_run.error_message ? (
-            <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-lg border border-white/[0.07] bg-ink-950/70 px-3 py-2.5 font-mono text-[11px] leading-relaxed text-signal-danger/90">
-              {result.latest_run.error_message}
-            </pre>
-          ) : null}
-          <p className="text-[11px] leading-relaxed text-mist-300">
-            已消耗：模型调用 {formatNumber(result.latest_run.model_call_count)} 次 · Token{" "}
-            {formatNumber(result.latest_run.input_tokens + result.latest_run.output_tokens)}
-          </p>
+          <button type="button" onClick={() => onSelectTab("timeline")} className="btn-ghost px-3 py-2 text-sm">
+            查看失败详情
+          </button>
         </div>
       ) : result?.latest_run?.run_status === "RUNNING" ? (
         <p className="mt-3 text-xs leading-relaxed text-mist-300">
@@ -878,17 +1090,57 @@ function MissionStatusCard({
           任务已结束，但该运行没有返回结构化结果。可读取时间线确认失败原因，或重新运行调查。
         </p>
       )}
-
-      {payload ? (
-        <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 text-[10px] text-mist-300/70">
-          <span className="num">模型调用 {formatNumber(result?.latest_run?.model_call_count ?? 0)} 次</span>
-          <span className="num">
-            Token {formatNumber((result?.latest_run?.input_tokens ?? 0) + (result?.latest_run?.output_tokens ?? 0))}
-          </span>
-          <span className="num">Provider {result?.latest_run?.provider_name ?? "—"}</span>
-          <span className="num">观测 {payload.observations.length} 个工具结果</span>
-        </div>
-      ) : null}
     </motion.div>
+  );
+}
+
+function MissionDetailDrawer({
+  open,
+  active,
+  running,
+  tab,
+  onOpenEvidence,
+  onClose,
+}: {
+  open: boolean;
+  active: ActiveMission | null;
+  running: boolean;
+  tab: "plan" | "findings" | "solutions" | "risk" | "timeline";
+  onOpenEvidence: (evidenceNo?: string) => void;
+  onClose: () => void;
+}) {
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-40 flex justify-end bg-ink-950/65 backdrop-blur-sm" onClick={onClose}>
+      <motion.aside
+        initial={{ x: 48, opacity: 0 }}
+        animate={{ x: 0, opacity: 1 }}
+        exit={{ x: 48, opacity: 0 }}
+        transition={{ duration: 0.3, ease: EASE }}
+        onClick={(event) => event.stopPropagation()}
+        className="flex h-full w-full max-w-2xl flex-col border-l border-white/[0.08] bg-ink-950 shadow-2xl"
+      >
+        <div className="flex items-center justify-between border-b border-white/[0.07] px-5 py-4">
+          <div>
+            <div className="text-sm font-semibold text-mist-50">完整任务详情</div>
+            <div className="num mt-1 text-2xs text-mist-300/60">{active?.missionNo ?? "—"}</div>
+          </div>
+          <button type="button" onClick={onClose} className="btn-ghost px-3 py-1.5 text-xs">关闭</button>
+        </div>
+        <div className="flex min-h-0 flex-1 flex-col">
+          {active ? (
+            <MissionInspector
+              result={active.result?.latest_run?.result ?? null}
+              timeline={active.timeline}
+              loading={running}
+              defaultTab={tab}
+              onOpenEvidence={onOpenEvidence}
+            />
+          ) : (
+            <div className="p-5"><EmptyState title="暂无任务" description="提交经营问题后可查看完整任务详情。" /></div>
+          )}
+        </div>
+      </motion.aside>
+    </div>
   );
 }

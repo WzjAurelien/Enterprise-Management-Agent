@@ -7,7 +7,8 @@ from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-ENV_FILE = Path(__file__).resolve().parents[3] / ".env"
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+ENV_FILE = PROJECT_ROOT / ".env"
 
 
 class Settings(BaseSettings):
@@ -27,10 +28,23 @@ class Settings(BaseSettings):
     # 单次结构化调用的重试次数（传输层断连 + 5xx/429），退避指数增长并带抖动。
     # 实测：一次调用可能连续多次遇到 SSL EOF，2 次重试不够，默认放宽到 4 次。
     llm_max_retries: int = 4
+    # Prevent one verbose structured response from consuming the whole task budget.
+    llm_max_output_tokens: int = 5000
     monitor_scan_enabled: bool = False
     monitor_scan_interval_minutes: int = 60
     monitor_scan_lookback_days: int = 1
     tool_max_retries: int = 1
+    agent_execution_mode: str = "background"
+    agent_job_lease_seconds: int = 240
+    agent_model_call_timeout_seconds: int = 55
+    demo_sandbox_enabled: bool = True
+    # Human-reviewed, read-only Agent memory. Never point this at enterprise data.
+    agent_memory_file: Path = PROJECT_ROOT / "config" / "agent_memory.toml"
+    # Automatically accumulated cases live in a separate Agent-owned file,
+    # never in the enterprise business database.
+    agent_case_memory_file: Path = PROJECT_ROOT / "agent-data" / "case_memory.sqlite3"
+    agent_case_memory_limit: int = 3
+    agent_case_memory_min_similarity: float = 0.22
     cors_allowed_origins: str = (
         "http://localhost:3000,http://127.0.0.1:3000,"
         "http://localhost:5173,http://127.0.0.1:5173"

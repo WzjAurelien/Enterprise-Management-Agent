@@ -1,6 +1,6 @@
 import json
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import datetime
 from time import monotonic
 from typing import Any
 from uuid import uuid4
@@ -41,7 +41,7 @@ class RecordedQueryExecutor:
         source_reference: Callable[[dict[str, Any]], str],
     ) -> RecordedQueryResult:
         invocation_no = f"INV-{uuid4().hex.upper()}"
-        started_at = datetime.now(timezone.utc)
+        started_at = datetime.now()
         started_clock = monotonic()
         with self.engine.begin() as connection:
             result = connection.execute(
@@ -76,7 +76,7 @@ class RecordedQueryExecutor:
                         text(query), query_params
                     ).mappings().all()
                 ]
-                observed_at = datetime.now(timezone.utc)
+                observed_at = datetime.now()
                 evidence_records: list[EvidenceRecord] = []
                 for row in rows:
                     digest = evidence_hash(row)
@@ -116,7 +116,7 @@ class RecordedQueryExecutor:
                             evidence_hash=digest,
                         )
                     )
-                completed_at = datetime.now(timezone.utc)
+                completed_at = datetime.now()
                 connection.execute(
                     text(
                         """
@@ -161,7 +161,7 @@ class RecordedQueryExecutor:
                         "error_code": type(exc).__name__,
                         "error_message": str(exc)[:1000],
                         "duration_ms": int((monotonic() - started_clock) * 1000),
-                        "completed_at": datetime.now(timezone.utc),
+                        "completed_at": datetime.now(),
                         "invocation_id": invocation_id,
                     },
                 )

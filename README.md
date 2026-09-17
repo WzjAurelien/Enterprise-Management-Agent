@@ -6,6 +6,8 @@
 
 ## 合作者快速启动
 
+Windows合作者请直接使用 [`v1/docs/deployment-windows.md`](v1/docs/deployment-windows.md)，所有命令均为PowerShell，可从零完成Docker MySQL、Python后端、React前端、案例种子、数据库迁移和DeepSeek配置。
+
 完整运行需要两个本地服务：MySQL 8.4 保存模拟业务数据和Agent审计记录，FastAPI提供前端接口。数据库必须运行，但不需要复制任何人的数据库物理目录；仓库中的初始化SQL会自动重建相同的表结构和模拟数据。
 
 环境要求：
@@ -13,6 +15,7 @@
 - Git；
 - Docker Desktop、OrbStack或其他兼容Docker Compose的运行环境；
 - Python 3.12。
+- Node.js 20或22，以及npm。
 
 ```bash
 git clone https://github.com/JIANGXIADADAO/lxywzj.git
@@ -20,6 +23,8 @@ cd lxywzj/v1
 
 cp .env.example .env
 # 编辑 .env，将三个 replace_with... 示例密码改为仅用于本机开发的密码
+test -f agent-data/case_memory.sqlite3 || \
+  cp agent-data/case_memory.seed.sqlite3 agent-data/case_memory.sqlite3
 
 docker compose up -d mysql
 
@@ -39,7 +44,7 @@ python3.12 -m venv .venv
 
 `.env.example` 默认使用不调用外部模型的 `fixture` Provider，足够完成前端开发和接口联调。需要验证真实大模型时，每位开发者在自己的 `.env` 中配置自己的DeepSeek密钥，不得通过Git、聊天或日志共享密钥。
 
-更详细的本机MySQL方式、前端代理和故障排查见 [`v1/README.md`](v1/README.md)。全部32个业务/健康接口的用途、参数、是否调用模型、异步轮询方式、分页和统一错误格式见 [`v1/README.md` 第11节](v1/README.md#11-前端api说明)。
+Windows第一次部署请按 [`v1/docs/deployment-windows.md`](v1/docs/deployment-windows.md) 执行；macOS/Linux参照 [`v1/docs/deployment.md`](v1/docs/deployment.md)。架构与API细节见 [`v1/README.md`](v1/README.md)，全部公开接口的用途、参数、异步轮询、分页和统一错误格式见 [`v1/README.md` 第11节](v1/README.md#11-前端api说明)。
 
 前端推荐调用链是：
 
@@ -79,7 +84,16 @@ Swagger页面用于人工调试，`/openapi.json` 是前端生成类型和客户
 - [`v1/CHANGELOG.md`](v1/CHANGELOG.md)：版本变更记录
 - `v1/database/init/`：MySQL 建表、演示数据、标准接入视图和只读账号初始化脚本
 
-当前后端已实现动态工具调查、证据化连续问答、质量批次影响追溯、候选方案生成、确定性风险审查、模型用量统计，以及“每60分钟唤醒、SQL先筛、异常未变化不调用模型”的增量巡查。真实人工审批、业务执行和执行后复验仍在后续阶段。
+### 0.3.0（2026-09-17）
+
+- **Agent调查**：动态 ReAct 循环支持独立工具并行调用、动态预算、计划步骤匹配、重复调用拦截、超时与取消，不再依赖固定次数的简单循环。
+- **可靠运行**：增加MySQL任务队列、独立Worker、租约心跳、幂等请求、节点检查点、失败重试和从最近成功节点恢复。
+- **证据与方案**：经营结论继续由数据库证据约束；候选方案补齐负责人、时限、完成标准、推荐理由和L0-L3确定性风险门控。
+- **主动经营**：增加Agent质量指标、增量巡查、异常指纹去重，以及可推进1/7/30天并立即巡查的演示沙盒。
+- **双层记忆**：人工规则保存在只读TOML；成功问答自动沉淀到独立案例库，新问题按实体、领域和文本相似度检索历史案例，但仍需重新查询当前数据。
+- **前端体验**：重构经营助手、任务中心、任务详情和巡查入口，持续展示计划、工具调用、证据与清晰的主方案/备选方案，并修复路由黑屏、来源切换和文字闪烁。
+
+真实人工审批、正式业务执行、执行后指标复验和用户权限体系仍在后续阶段。
 
 ## 产品边界
 

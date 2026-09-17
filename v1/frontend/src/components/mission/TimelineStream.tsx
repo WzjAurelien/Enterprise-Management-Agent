@@ -9,14 +9,19 @@ import {
   formatDateTime,
   formatDuration,
   formatNumber,
+  STEP_TYPE_LABEL,
   statusMeta,
   toneDot,
+  TOOL_LABEL,
   type StatusMeta,
 } from "@/lib/format";
 
 type Tone = StatusMeta["tone"];
 
 function eventTone(event: TimelineEvent): Tone {
+  if (event.event_type === "PROGRESS") {
+    return event.status === "PARTIAL" ? "warn" : event.status === "FAILED" ? "danger" : "info";
+  }
   if (event.event_type === "AGENT_RUN") {
     return event.status === "FAILED" ? "danger" : event.status === "RUNNING" ? "info" : "ok";
   }
@@ -57,13 +62,16 @@ function eventStatusLabel(event: TimelineEvent): string | null {
     );
   }
   if (event.event_type === "PLAN_STEP") {
+    if (event.status === "SKIPPED" && !String(event.details.step_key ?? "").startsWith("runtime_")) {
+      return "由动态调查处理";
+    }
     return (
       {
         READY: "待执行",
         RUNNING: "执行中",
         COMPLETED: "已完成",
         FAILED: "失败",
-        SKIPPED: "已跳过",
+        SKIPPED: "无需单独执行",
       }[event.status] ?? event.status
     );
   }
@@ -190,20 +198,23 @@ export function TimelineStream({
 
 function groupEvents(events: TimelineEvent[]): { label: string; events: TimelineEvent[] }[] {
   const buckets: { label: string; events: TimelineEvent[] }[] = [
+    { label: "Agent 进度", events: [] },
     { label: "任务与运行", events: [] },
     { label: "计划与步骤", events: [] },
     { label: "工具与证据", events: [] },
     { label: "风险与交付", events: [] },
   ];
   events.forEach((event) => {
-    if (event.event_type === "MISSION_CREATED" || event.event_type === "AGENT_RUN") {
+    if (event.event_type === "PROGRESS") {
       buckets[0].events.push(event);
-    } else if (event.event_type === "PLAN_CREATED" || event.event_type === "PLAN_STEP") {
+    } else if (event.event_type === "MISSION_CREATED" || event.event_type === "AGENT_RUN") {
       buckets[1].events.push(event);
-    } else if (event.event_type === "TOOL_INVOCATION") {
+    } else if (event.event_type === "PLAN_CREATED" || event.event_type === "PLAN_STEP") {
       buckets[2].events.push(event);
-    } else {
+    } else if (event.event_type === "TOOL_INVOCATION") {
       buckets[3].events.push(event);
+    } else {
+      buckets[4].events.push(event);
     }
   });
   return buckets.filter((bucket) => bucket.events.length > 0);
@@ -231,8 +242,32 @@ const DETAIL_KEYS = [
   "error_message",
 ];
 
+const DETAIL_LABEL: Record<string, string> = {
+  model_name: "模型",
+  model_call_count: "模型调用",
+  input_tokens: "输入 Token",
+  output_tokens: "输出 Token",
+  model_latency_ms: "模型耗时",
+  summary: "摘要",
+  change_reason: "调整原因",
+  plan_version: "计划版本",
+  step_key: "步骤编号",
+  step_type: "步骤类型",
+  tool_name: "查询工具",
+  invocation_no: "调用编号",
+  duration_ms: "执行耗时",
+  risk_level: "风险等级",
+  risk_score: "风险分数",
+  decision_reason: "审查理由",
+  error_code: "错误代码",
+  error_message: "错误信息",
+};
+
 function summaryLine(event: TimelineEvent): string {
   const details = event.details ?? {};
+  if (event.event_type === "PROGRESS") {
+    return truncate(String(details.summary ?? "Agent正在推进任务"), 88);
+  }
   if (event.event_type === "AGENT_RUN") {
     const calls = details.model_call_count;
     const latency = details.model_latency_ms;
@@ -245,7 +280,10 @@ function summaryLine(event: TimelineEvent): string {
     return reason ? `变更原因：${truncate(reason, 68)}` : truncate(String(details.summary ?? ""), 72);
   }
   if (event.event_type === "PLAN_STEP") {
-    return `${details.step_type ?? ""} · ${event.details.tool_name ?? "无工具依赖"}`;
+    const stepType = String(details.step_type ?? "");
+    const toolName = String(event.details.tool_name ?? "");
+    const toolLabel = TOOL_LABEL[toolName] ?? toolName;
+    return `${STEP_TYPE_LABEL[stepType] ?? stepType} · ${toolLabel || "流程节点"}`;
   }
   if (event.event_type === "TOOL_INVOCATION") {
     const duration = details.duration_ms as number | undefined;
@@ -275,12 +313,16 @@ function renderDetails(
             .filter((key) => key !== "swap")
             .map((key) => (
               <div key={key} className="min-w-0">
-                <dt className="font-mono text-[10px] uppercase tracking-[0.14em] text-mist-300/60">
-                  {key}
+                <dt className="text-xs text-mist-300/70">
+                  {DETAIL_LABEL[key] ?? key}
                 </dt>
                 <dd className="mt-0.5 truncate text-xs text-mist-100" title={String(details[key])}>
                   {key === "model_latency_ms" || key === "duration_ms"
                     ? formatDuration(Number(details[key]))
+                    : key === "tool_name"
+                      ? TOOL_LABEL[String(details[key])] ?? String(details[key])
+                      : key === "step_type"
+                        ? STEP_TYPE_LABEL[String(details[key])] ?? String(details[key])
                     : String(details[key])}
                 </dd>
               </div>

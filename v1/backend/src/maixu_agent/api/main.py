@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
+import logging
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, status
+from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -64,11 +65,26 @@ from maixu_agent.domain.frontend import (
     ToolCapability,
 )
 from maixu_agent.domain.tools import OrderRiskInput, OrderRiskResult
+from maixu_agent.domain.runtime import (
+    AgentQualitySummary,
+    CaseMemoryItem,
+    CaseMemoryMatch,
+    DemoAdvanceRequest,
+    DemoAdvanceResult,
+    DemoResetResult,
+    DemoSandboxState,
+    MemoryItem,
+    MissionRuntimeView,
+)
 from maixu_agent.infrastructure.database import get_engine
 from maixu_agent.infrastructure.agent_repository import AgentRepository
 from maixu_agent.infrastructure.conversation_repository import ConversationRepository
 from maixu_agent.infrastructure.mission_repository import MissionRepository
 from maixu_agent.infrastructure.monitoring_repository import MonitoringRepository
+from maixu_agent.infrastructure.demo_repository import DemoRepository
+from maixu_agent.infrastructure.case_memory_store import CaseMemoryStore
+from maixu_agent.infrastructure.file_memory_store import FileMemoryStore
+from maixu_agent.infrastructure.runtime_repository import MissionCancelled, RuntimeRepository
 from maixu_agent.monitoring import MonitoringScheduler, anomaly_fingerprint
 from maixu_agent.tools.catalog import TOOL_CONTRACTS
 from maixu_agent.tools.business_queries import BusinessQueryTools
@@ -77,6 +93,9 @@ from maixu_agent.tools.registry import ProductionToolRegistry
 
 
 settings = get_settings()
+logger = logging.getLogger(__name__)
+memory_store = FileMemoryStore(settings.agent_memory_file)
+case_memory_store = CaseMemoryStore(settings.agent_case_memory_file)
 monitoring_scheduler: MonitoringScheduler | None = None
 
 
@@ -205,6 +224,30 @@ def conversation_context(session: ConversationSession, question: str) -> str:
     while history_lines and len("\n".join(history_lines)) > 8000:
         history_lines.pop(0)
     history_text = "\n".join(history_lines) or "（这是本会话的第一轮）"
+    memories = memory_store.list_memories(limit=8)
+    memory_text = "\n".join(
+        f"- [{item.memory_type}] {item.content['text']}" for item in memories
+    ) or "- 无已审批的长期记忆"
+    try:
+        case_matches = case_memory_store.search(
+            question,
+            limit=settings.agent_case_memory_limit,
+            min_similarity=settings.agent_case_memory_min_similarity,
+        )
+    except Exception:  # noqa: BLE001 - optional memory must not block a live investigation
+        logger.exception("Failed to retrieve Agent case memory")
+        case_matches = []
+    case_text = "\n".join(
+        (
+            f"- [{match.case.case_id}] 相似度 {match.similarity:.0%}，"
+            f"历史问题：{match.case.question}\n"
+            f"  历史结论：{match.case.summary}\n"
+            f"  历史方案：{match.case.recommended_solution or '未形成可复用方案'}\n"
+            f"  结果状态：{match.case.outcome_status}；"
+            f"匹配依据：{'、'.join(match.match_reasons)}"
+        )
+        for match in case_matches
+    ) or "- 未找到达到相似度阈值的历史案例"
     return (
         f"当前用户问题：{question}\n\n"
         "近期对话上下文：\n"
@@ -212,19 +255,29 @@ def conversation_context(session: ConversationSession, question: str) -> str:
         "对话历史只用于理解指代、延续任务和识别业务实体，不能作为当前经营事实。"
         "订单、库存、销售、物流、财务和质量结论必须重新调用受控数据库工具验证；"
         "没有当前证据时必须说明数据不足。"
+        "\n\n已审批的企业规则与历史经验（仅作规则或调查参考，不是当前经营事实）：\n"
+        f"{memory_text}\n"
+        "\n相似历史案例（只用于形成调查假设）：\n"
+        f"{case_text}\n"
+        "若要判断问题重复、改善或恶化，必须同时引用历史案例编号和本轮数据库证据。"
+        "历史结果为 UNVERIFIED 时不得声称历史方案有效；没有可比指标时必须说明无法比较。\n"
     )
 
 
 def answer_context_text(result: AgentInvestigationResult) -> str:
-    lines = [result.answer.summary]
-    for finding in result.answer.findings:
+    findings = result.answer.findings[:5]
+    lines = [result.answer.summary, "", "优先处理事项："]
+    for index, finding in enumerate(findings, start=1):
         lines.append(
-            f"[{finding.severity}][{finding.domain}] {finding.statement} "
-            f"证据:{','.join(finding.evidence_numbers)}"
+            f"{index}. [{finding.severity}] {finding.statement}\n"
+            f"   建议：{finding.recommended_action}\n"
+            f"   证据：{','.join(finding.evidence_numbers)}"
         )
     if result.answer.data_gaps:
-        lines.append("数据缺口：" + "；".join(result.answer.data_gaps))
-    return "\n".join(lines)[:12000]
+        lines.append(
+            f"\n另有 {len(result.answer.data_gaps)} 项数据缺口，已记录在完整任务详情中。"
+        )
+    return "\n".join(lines)[:6000]
 
 
 def prepare_assistant_turn(
@@ -296,30 +349,67 @@ def finish_conversation_turn(
             for evidence_no in finding.evidence_numbers
         }
     )
-    ConversationRepository(get_engine()).finish_turn(
+    conversation_repository = ConversationRepository(get_engine())
+    session = conversation_repository.get(session_id)
+    question = mission.title
+    if session is not None:
+        question = next(
+            (
+                message.content
+                for message in reversed(session.messages)
+                if message.turn_no == turn_no and message.role == "USER"
+            ),
+            question,
+        )
+    conversation_repository.finish_turn(
         session_id,
         turn_no,
         answer_context_text(result),
         mission.mission_id,
         evidence_refs,
     )
+    if result.validation.passed and result.answer.findings:
+        try:
+            case_memory_store.remember(question, result)
+        except Exception:  # noqa: BLE001 - answer delivery must survive memory failure
+            logger.exception("Failed to persist Agent case memory for %s", mission.mission_no)
 
 
-def investigate_in_background(mission: MissionRead) -> None:
+def investigate_in_background(mission: MissionRead, job_id: int | None = None) -> None:
+    runtime = RuntimeRepository(get_engine())
     try:
+        if job_id is not None:
+            runtime.mark_running(job_id, "fastapi-background", settings.agent_job_lease_seconds)
         investigate_mission(mission)
+        if job_id is not None:
+            runtime.finish_job(job_id, "SUCCEEDED")
+    except MissionCancelled:
+        if job_id is not None:
+            runtime.finish_job(job_id, "CANCELLED")
     except Exception as exc:
         MissionRepository(get_engine()).mark_failed(mission.mission_id, exc)
+        if job_id is not None:
+            runtime.fail_or_retry(job_id, exc)
 
 
 def investigate_conversation_in_background(
-    session_id: str, turn_no: int, mission: MissionRead
+    session_id: str, turn_no: int, mission: MissionRead, job_id: int | None = None
 ) -> None:
+    runtime = RuntimeRepository(get_engine())
     try:
+        if job_id is not None:
+            runtime.mark_running(job_id, "fastapi-background", settings.agent_job_lease_seconds)
         result = investigate_mission(mission)
         finish_conversation_turn(session_id, turn_no, mission, result)
+        if job_id is not None:
+            runtime.finish_job(job_id, "SUCCEEDED")
+    except MissionCancelled:
+        if job_id is not None:
+            runtime.finish_job(job_id, "CANCELLED")
     except Exception as exc:
         MissionRepository(get_engine()).mark_failed(mission.mission_id, exc)
+        if job_id is not None:
+            runtime.fail_or_retry(job_id, exc)
 
 
 def async_mission_response(mission: MissionRead) -> AsyncMissionAccepted:
@@ -375,6 +465,92 @@ def get_model_usage(limit: int = 20) -> ModelUsageSummary:
     if not 1 <= limit <= 100:
         raise HTTPException(status_code=422, detail="limit must be between 1 and 100")
     return AgentRepository(get_engine()).get_model_usage_summary(limit)
+
+
+@app.get("/api/v1/metrics/agent-quality", response_model=AgentQualitySummary)
+def get_agent_quality(limit: int = 100) -> AgentQualitySummary:
+    if not 1 <= limit <= 1000:
+        raise HTTPException(status_code=422, detail="limit must be between 1 and 1000")
+    return RuntimeRepository(get_engine()).quality_summary(limit)
+
+
+@app.get("/api/v1/memory", response_model=list[MemoryItem])
+def list_agent_memory(scope_key: str = "company", limit: int = 20) -> list[MemoryItem]:
+    if not 1 <= limit <= 100:
+        raise HTTPException(status_code=422, detail="limit must be between 1 and 100")
+    return memory_store.list_memories(scope_key, limit)
+
+
+@app.get("/api/v1/memory/cases", response_model=list[CaseMemoryItem])
+def list_case_memories(limit: int = 20) -> list[CaseMemoryItem]:
+    if not 1 <= limit <= 100:
+        raise HTTPException(status_code=422, detail="limit must be between 1 and 100")
+    return case_memory_store.list_cases(limit)
+
+
+@app.get("/api/v1/memory/cases/search", response_model=list[CaseMemoryMatch])
+def search_case_memories(query: str, limit: int = 3) -> list[CaseMemoryMatch]:
+    if len(query.strip()) < 2:
+        raise HTTPException(status_code=422, detail="query must contain at least 2 characters")
+    if not 1 <= limit <= 10:
+        raise HTTPException(status_code=422, detail="limit must be between 1 and 10")
+    return case_memory_store.search(
+        query,
+        limit=limit,
+        min_similarity=settings.agent_case_memory_min_similarity,
+    )
+
+
+def ensure_demo_sandbox() -> DemoRepository:
+    if not settings.demo_sandbox_enabled or settings.mysql_database != "maixu_food":
+        raise HTTPException(
+            status_code=403,
+            detail="Demo writes are disabled for this database connection",
+        )
+    return DemoRepository(get_engine())
+
+
+@app.get("/api/v1/demo/state", response_model=DemoSandboxState)
+def get_demo_state() -> DemoSandboxState:
+    return ensure_demo_sandbox().get_state()
+
+
+@app.post("/api/v1/demo/advance", response_model=DemoAdvanceResult)
+def advance_demo_sandbox(
+    payload: DemoAdvanceRequest,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+) -> DemoAdvanceResult:
+    repository = ensure_demo_sandbox()
+    state = repository.get_state()
+    key = idempotency_key or (
+        f"demo:{state.sandbox_key}:{state.simulation_date.isoformat()}:{payload.days}"
+    )
+    monitoring_before = MonitoringRepository(get_engine()).get()
+    result = repository.advance(
+        payload.days,
+        idempotency_key=key,
+        fingerprint_before=monitoring_before.last_anomaly_fingerprint,
+    )
+    if payload.run_monitoring:
+        monitoring_result = run_monitoring_now()
+        result = result.model_copy(
+            update={
+                "anomaly_fingerprint_after": monitoring_result.anomaly_fingerprint,
+                "monitoring_triggered": monitoring_result.agent_triggered,
+                "monitoring_status": monitoring_result.status.value,
+                "mission_no": monitoring_result.mission_no,
+            }
+        )
+        repository.finalize_advance(
+            result.advance_run_id,
+            fingerprint_after=monitoring_result.anomaly_fingerprint,
+        )
+    return result
+
+
+@app.post("/api/v1/demo/reset", response_model=DemoResetResult)
+def reset_demo_sandbox() -> DemoResetResult:
+    return ensure_demo_sandbox().reset()
 
 
 @app.get("/api/v1/monitoring/operating-scan", response_model=MonitoringJobConfig)
@@ -445,6 +621,29 @@ def list_missions(
 @app.get("/api/v1/missions/{mission_no}", response_model=MissionRead)
 def get_mission(mission_no: str) -> MissionRead:
     return get_mission_or_404(mission_no)
+
+
+@app.get(
+    "/api/v1/missions/{mission_no}/runtime",
+    response_model=MissionRuntimeView,
+)
+def get_mission_runtime(mission_no: str) -> MissionRuntimeView:
+    get_mission_or_404(mission_no)
+    runtime = RuntimeRepository(get_engine()).get_runtime(mission_no)
+    if runtime is None:
+        raise HTTPException(status_code=404, detail="Mission has no asynchronous runtime")
+    return runtime
+
+
+@app.post("/api/v1/missions/{mission_no}/cancel", response_model=MissionRuntimeView)
+def cancel_mission(mission_no: str) -> MissionRuntimeView:
+    mission = get_mission_or_404(mission_no)
+    if not RuntimeRepository(get_engine()).request_cancel(mission.mission_id):
+        raise HTTPException(status_code=409, detail="Mission is not cancellable")
+    runtime = RuntimeRepository(get_engine()).get_runtime(mission_no)
+    if runtime is None:
+        raise HTTPException(status_code=409, detail="Mission has no asynchronous runtime")
+    return runtime
 
 
 @app.get(
@@ -719,15 +918,37 @@ def ask_operations_assistant(payload: AssistantAskRequest) -> AssistantAskRespon
     status_code=status.HTTP_202_ACCEPTED,
 )
 def ask_operations_assistant_async(
-    payload: AssistantAskRequest, background_tasks: BackgroundTasks
+    payload: AssistantAskRequest,
+    background_tasks: BackgroundTasks,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> AsyncAssistantAccepted:
+    runtime = RuntimeRepository(get_engine())
+    if idempotency_key:
+        existing = runtime.get_by_idempotency(f"assistant:{idempotency_key}")
+        if existing is not None:
+            mission = get_mission_or_404(str(existing["mission_no"]))
+            accepted = async_mission_response(mission)
+            job_payload = existing["job_payload"]
+            return AsyncAssistantAccepted(
+                **accepted.model_dump(),
+                session_id=str(job_payload["session_id"]),
+                turn_no=int(job_payload["turn_no"]),
+            )
     session, turn_no, mission = prepare_assistant_turn(payload)
-    background_tasks.add_task(
-        investigate_conversation_in_background,
-        session.session_id,
-        turn_no,
-        mission,
+    job_id = runtime.enqueue(
+        mission.mission_id,
+        job_type="CONVERSATION",
+        payload={"session_id": session.session_id, "turn_no": turn_no},
+        idempotency_key=f"assistant:{idempotency_key}" if idempotency_key else None,
     )
+    if settings.agent_execution_mode == "background":
+        background_tasks.add_task(
+            investigate_conversation_in_background,
+            session.session_id,
+            turn_no,
+            mission,
+            job_id,
+        )
     accepted = async_mission_response(mission)
     return AsyncAssistantAccepted(
         **accepted.model_dump(),
@@ -779,7 +1000,9 @@ def run_agent_investigation(mission_no: str) -> AgentInvestigationResult:
     status_code=status.HTTP_202_ACCEPTED,
 )
 def run_agent_investigation_async(
-    mission_no: str, background_tasks: BackgroundTasks
+    mission_no: str,
+    background_tasks: BackgroundTasks,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> AsyncMissionAccepted:
     mission = get_mission_or_404(mission_no)
     repository = AgentRepository(get_engine())
@@ -788,5 +1011,13 @@ def run_agent_investigation_async(
             status_code=409,
             detail="This mission already has a running investigation",
         )
-    background_tasks.add_task(investigate_in_background, mission)
+    runtime = RuntimeRepository(get_engine())
+    job_id = runtime.enqueue(
+        mission.mission_id,
+        idempotency_key=(
+            f"mission:{mission_no}:{idempotency_key}" if idempotency_key else None
+        ),
+    )
+    if settings.agent_execution_mode == "background":
+        background_tasks.add_task(investigate_in_background, mission, job_id)
     return async_mission_response(mission)
