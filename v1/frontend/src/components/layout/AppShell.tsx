@@ -173,6 +173,7 @@ function ChannelDialog({
   const [sandbox, setSandbox] = useState<DemoSandboxState | null>(null);
   const [advanceResult, setAdvanceResult] = useState<DemoAdvanceResult | null>(null);
   const [busy, setBusy] = useState(false);
+  const [inspecting, setInspecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -183,17 +184,46 @@ function ChannelDialog({
     });
   }, [channel.channel]);
 
+  /**
+   * 推进日期：只生成业务数据，立即返回。
+   * 以前这里会顺带同步等一次模型调查（2~3 分钟），弹窗整个卡住，
+   * 客户以为"推进失败"。调查改成下面的独立按钮，由客户主动触发。
+   */
   const advance = async (days: 1 | 7 | 30) => {
     setBusy(true);
     setError(null);
     try {
-      const result = await api.advanceDemo(days, true);
+      const result = await api.advanceDemo(days, false);
       setAdvanceResult(result);
       setSandbox(await api.demoState());
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
       setBusy(false);
+    }
+  };
+
+  /** 手动执行一次巡查。这是耗时较长的动作，单独按钮 + 明确的等待提示。 */
+  const inspectNow = async () => {
+    setInspecting(true);
+    setError(null);
+    try {
+      const outcome = await api.runMonitoringNow();
+      setAdvanceResult((prev) =>
+        prev
+          ? {
+              ...prev,
+              monitoring_status: outcome.status,
+              monitoring_triggered: outcome.agent_triggered,
+              mission_no: outcome.mission_no,
+              monitoring_error: outcome.error_message ?? null,
+            }
+          : prev,
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setInspecting(false);
     }
   };
 
@@ -273,9 +303,9 @@ function ChannelDialog({
                 </div>
               </div>
               <div className="text-right text-xs leading-relaxed text-muted">
-                每次推进都会生成确定性业务事件
+                推进会确定性生成业务事件
                 <br />
-                并自动运行一次经营巡查
+                并立即返回，不需要等待模型
               </div>
             </div>
             <div className="mt-4 grid grid-cols-3 gap-2">
@@ -283,25 +313,59 @@ function ChannelDialog({
                 <button
                   key={days}
                   type="button"
-                  disabled={busy}
+                  disabled={busy || inspecting}
                   onClick={() => void advance(days)}
                   className="btn-ghost disabled:cursor-wait"
                 >
-                  推进 {days} 天
+                  {busy ? "推进中…" : `推进 ${days} 天`}
                 </button>
               ))}
             </div>
             {advanceResult ? (
               <div className="mt-3 rounded-xl bg-surface-sunken px-3.5 py-3 text-xs leading-relaxed text-ink-soft">
-                已推进到 <span className="font-medium">{advanceResult.to_date}</span>：新增订单{" "}
+                已推进到 <span className="font-medium">{advanceResult.to_date}</span>
+                （{advanceResult.from_date} 起 {advanceResult.days_advanced} 天）：新增订单{" "}
                 {advanceResult.generated_counts.sales_orders ?? 0} 个、库存批次{" "}
                 {advanceResult.generated_counts.inventory_lots ?? 0} 个、采购单{" "}
                 {advanceResult.generated_counts.purchase_orders ?? 0} 个、发票{" "}
                 {advanceResult.generated_counts.invoices ?? 0} 张、投诉{" "}
                 {advanceResult.generated_counts.quality_complaints ?? 0} 条。
-                巡查状态：{advanceResult.monitoring_status ?? "未运行"}。
+                {advanceResult.monitoring_error ? (
+                  // 日期推进与巡查是两步：巡查失败不代表推进失败，必须分开说清楚
+                  <span className="mt-2 block text-signal-risk">
+                    巡查未完成：{advanceResult.monitoring_error}
+                  </span>
+                ) : advanceResult.monitoring_status ? (
+                  <span className="mt-2 block text-muted">
+                    巡查状态：{advanceResult.monitoring_status}
+                    {advanceResult.mission_no ? ` · ${advanceResult.mission_no}` : ""}
+                  </span>
+                ) : null}
               </div>
             ) : null}
+
+            {/*
+              巡查单独一个按钮：它会真的调用模型（一次 2~3 分钟），
+              必须由客户主动触发并显示明确的等待文案，而不是藏在"推进"里。
+            */}
+            <div className="mt-3 rounded-xl border border-line px-3.5 py-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-ink-soft">立即执行一次巡查</div>
+                  <p className="mt-0.5 text-2xs leading-relaxed text-muted">
+                    生成数据后让 Agent 主动体检一次。会调用大模型，约需 1~3 分钟。
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy || inspecting}
+                  onClick={() => void inspectNow()}
+                  className="btn-primary shrink-0 text-xs disabled:cursor-wait"
+                >
+                  {inspecting ? "巡查中…" : "开始巡查"}
+                </button>
+              </div>
+            </div>
             {error ? <div className="mt-3 text-xs text-signal-danger">{error}</div> : null}
           </div>
         ) : null}

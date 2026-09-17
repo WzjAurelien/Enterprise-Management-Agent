@@ -534,6 +534,14 @@ def advance_demo_sandbox(
     payload: DemoAdvanceRequest,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> DemoAdvanceResult:
+    """推进模拟业务日期并确定性生成业务数据。
+
+    刻意**不在这里同步等一次模型调查**：一次调查要 2~3 分钟，会把这个请求
+    连同界面一起冻住，客户还以为"推进失败了"——真实现象就是弹窗卡住两分钟后
+    报出一句看不懂的 JSON 错误（当时模型账户余额不足，日志里是 402）。
+    现在推进立即返回新生成的业务数据；要看 Agent 如何反应，
+    由客户主动点「立即执行一次巡查」。
+    """
     repository = ensure_demo_sandbox()
     state = repository.get_state()
     key = idempotency_key or (
@@ -545,21 +553,23 @@ def advance_demo_sandbox(
         idempotency_key=key,
         fingerprint_before=monitoring_before.last_anomaly_fingerprint,
     )
-    if payload.run_monitoring:
-        monitoring_result = run_monitoring_now()
-        result = result.model_copy(
-            update={
-                "anomaly_fingerprint_after": monitoring_result.anomaly_fingerprint,
-                "monitoring_triggered": monitoring_result.agent_triggered,
-                "monitoring_status": monitoring_result.status.value,
-                "mission_no": monitoring_result.mission_no,
-            }
-        )
-        repository.finalize_advance(
-            result.advance_run_id,
-            fingerprint_after=monitoring_result.anomaly_fingerprint,
-        )
-    return result
+    repository.finalize_advance(
+        result.advance_run_id,
+        fingerprint_after=monitoring_before.last_anomaly_fingerprint,
+    )
+    if not payload.run_monitoring:
+        return result
+    # 显式要求同步巡查时才走这条路（脚本与命令行用）。巡查失败也不回滚日期推进。
+    monitoring_result = run_monitoring_now()
+    return result.model_copy(
+        update={
+            "anomaly_fingerprint_after": monitoring_result.anomaly_fingerprint,
+            "monitoring_triggered": monitoring_result.agent_triggered,
+            "monitoring_status": monitoring_result.status.value,
+            "mission_no": monitoring_result.mission_no,
+            "monitoring_error": monitoring_result.error_message,
+        }
+    )
 
 
 @app.post("/api/v1/demo/reset", response_model=DemoResetResult)

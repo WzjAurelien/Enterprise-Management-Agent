@@ -342,6 +342,8 @@ export interface MonitoringRunResult {
   anomaly_count: number;
   agent_triggered: boolean;
   anomaly_fingerprint: string;
+  /** 巡查失败时的可读原因（例如模型余额不足） */
+  error_message?: string | null;
 }
 
 export interface MonitoringRunRecord extends MonitoringRunResult {
@@ -477,6 +479,8 @@ export interface DemoAdvanceResult {
   monitoring_triggered: boolean;
   monitoring_status: string | null;
   mission_no: string | null;
+  /** 巡查失败不影响日期推进；这里带出可读原因 */
+  monitoring_error: string | null;
 }
 
 export interface DemoResetResult {

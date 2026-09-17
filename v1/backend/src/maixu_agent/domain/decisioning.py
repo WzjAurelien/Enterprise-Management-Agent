@@ -293,6 +293,8 @@ class MonitoringRunResult(BaseModel):
     anomaly_count: int = Field(ge=0)
     agent_triggered: bool
     anomaly_fingerprint: str
+    # 巡查失败（例如模型余额不足）时带出可读原因，便于界面提示与排错
+    error_message: str | None = None
 
 
 class MonitoringRunRecord(MonitoringRunResult):

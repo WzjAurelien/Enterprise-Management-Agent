@@ -100,6 +100,8 @@ class DemoAdvanceResult(BaseModel):
     monitoring_triggered: bool = False
     monitoring_status: str | None = None
     mission_no: str | None = None
+    # 巡查失败不影响日期推进的结果；这里带出原因，界面据此提示而不是报"推进失败"
+    monitoring_error: str | None = None
 
 
 class DemoResetResult(BaseModel):

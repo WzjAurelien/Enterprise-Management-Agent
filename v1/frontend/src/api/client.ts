@@ -95,19 +95,59 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   const text = await response.text();
-  const payload = text ? (JSON.parse(text) as unknown) : null;
+  // 后端未捕获异常时（例如 FastAPI 直接抛错）响应体是纯文本 "Internal Server Error"，
+  // 不是 JSON。以前这里直接 JSON.parse，于是真正的失败原因被浏览器那句
+  // "Unexpected token 'I' ... is not valid JSON" 顶掉，用户完全看不懂。
+  // 现在先容错解析，失败就把原文当作 details 带出去。
+  let payload: unknown = null;
+  let parseFailed = false;
+  if (text) {
+    try {
+      payload = JSON.parse(text) as unknown;
+    } catch {
+      parseFailed = true;
+    }
+  }
 
   if (!response.ok) {
-    const error = (payload ?? {}) as Partial<ApiErrorResponse>;
+    const error = (parseFailed ? {} : (payload ?? {})) as Partial<ApiErrorResponse>;
     throw new ApiError(response.status, {
       error_code: error.error_code ?? `HTTP_${response.status}`,
-      message: error.message ?? `请求失败（HTTP ${response.status}）`,
+      message:
+        error.message ??
+        describeHttpFailure(response.status, parseFailed ? text : null),
       retryable: error.retryable ?? response.status >= 500,
       mission_no: error.mission_no ?? null,
-      details: error.details,
+      details: error.details ?? (parseFailed ? text.slice(0, 300) : undefined),
     });
   }
   return payload as T;
+}
+
+/**
+ * 把常见 HTTP 状态翻译成客户能看懂、且能据此行动的提示。
+ * 402 尤其重要：它表示模型账户余额不足，而不是"请求格式错误"。
+ */
+function describeHttpFailure(status: number, rawText: string | null): string {
+  if (status === 402) {
+    return "模型账户余额不足（402）。请为所用的大模型账户充值，或在右上角切换到「离线演示」继续查看界面。";
+  }
+  if (status === 401) {
+    return "模型 API Key 无效或已过期（401）。请检查 v1/.env 中的 LLM_API_KEY 并重启后端。";
+  }
+  if (status === 429) {
+    return "请求过于频繁或额度受限（429），请稍后重试。";
+  }
+  if (status === 503 || status === 502 || status === 504) {
+    return `后端暂时不可用（${status}），请稍后重试。`;
+  }
+  if (status >= 500) {
+    const detail = rawText?.trim().slice(0, 160);
+    return detail && detail !== "Internal Server Error"
+      ? `后端处理失败（${status}）：${detail}`
+      : `后端处理失败（${status}）。请查看后端控制台日志定位原因。`;
+  }
+  return `请求失败（HTTP ${status}）`;
 }
 
 /** 与后端约定：所有业务接口以 /api/v1 开头。 */
@@ -362,7 +402,11 @@ export const api = {
     return request<DemoSandboxState>(`${BASE}/demo/state`);
   },
 
-  advanceDemo(days: 1 | 7 | 30, runMonitoring = true): Promise<DemoAdvanceResult> {
+  /**
+   * 推进沙盒日期。默认不触发模型调查：一次调查要 2~3 分钟，会把请求与界面一起冻住，
+   * 客户会误以为"推进失败"。要看 Agent 反应，另调 runMonitoringNow()。
+   */
+  advanceDemo(days: 1 | 7 | 30, runMonitoring = false): Promise<DemoAdvanceResult> {
     return request<DemoAdvanceResult>(`${BASE}/demo/advance`, {
       method: "POST",
       body: JSON.stringify({ days, run_monitoring: runMonitoring }),

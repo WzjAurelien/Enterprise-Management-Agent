@@ -8,6 +8,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from maixu_agent.domain.decisioning import (
     MonitoringJobConfig,
     MonitoringRunResult,
+    MonitoringRunStatus,
 )
 from maixu_agent.infrastructure.monitoring_repository import MonitoringRepository
 
@@ -61,8 +62,19 @@ class MonitoringScheduler:
             )
             return outcome
         except Exception as exc:
+            # 失败原因已经通过 mark_failed 落库（monitoring_runs.error_message）。
+            # 这里不再向上抛：巡查是"附加动作"，它失败不应该抹掉调用方已经完成的工作。
+            # 真实现象：演示沙盒推进日期成功、随后自动巡查时模型账户余额不足（402），
+            # 异常一路冒到接口层变成 500，客户看到"推进失败"，其实日期已经推进了。
             self.repository.mark_failed(monitoring_run_id, exc)
-            raise
+            return MonitoringRunResult(
+                status=MonitoringRunStatus.FAILED,
+                mission_no=None,
+                anomaly_count=0,
+                agent_triggered=False,
+                anomaly_fingerprint=config.last_anomaly_fingerprint or "",
+                error_message=f"{type(exc).__name__}: {exc}"[:900],
+            )
 
 
 def anomaly_fingerprint(records: list[Any]) -> str:
