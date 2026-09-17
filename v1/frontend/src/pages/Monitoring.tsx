@@ -1,8 +1,8 @@
 import { motion } from "framer-motion";
 import { useState } from "react";
-import { Link } from "react-router-dom";
 
 import { api } from "@/api/client";
+import { MissionProcessDrawer } from "@/components/mission/MissionProcessDrawer";
 import type { MonitoringRunResult } from "@/api/types";
 import { useAsyncData, useChannel } from "@/hooks/useChannel";
 import { EASE } from "@/components/ui/Motion";
@@ -36,6 +36,8 @@ export default function MonitoringPage() {
   const [saving, setSaving] = useState(false);
   const [running, setRunning] = useState(false);
   const [lastRun, setLastRun] = useState<MonitoringRunResult | null>(null);
+  // 巡查触发的其实是一次 MONITOR 任务，点开就能看它到底查了什么
+  const [processMissionNo, setProcessMissionNo] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
   const current = config.data;
@@ -82,8 +84,8 @@ export default function MonitoringPage() {
     <div className="mx-auto max-w-[100rem] space-y-6 px-6 py-10">
       <SectionHeading
         eyebrow="Monitoring & Usage"
-        title="巡查与模型用量"
-        description="每 60 分钟唤醒一次：先做确定性 SQL 扫描，异常指纹未变化时不调用模型。模型用量逐次记录 Token、耗时与可选成本。"
+        title="自动巡查"
+        description="每 60 分钟唤醒一次：先做确定性 SQL 扫描，异常指纹未变化时不调用模型。点开任一运行记录可以查看那次巡查的调查过程。"
         action={
           <button type="button" onClick={runNow} disabled={running} className="btn-primary px-3.5 py-1.5 text-xs">
             {running ? "巡查中…" : "立即执行一次巡查"}
@@ -118,12 +120,13 @@ export default function MonitoringPage() {
               tone={lastRun.agent_triggered ? "ok" : "idle"}
             />
             {lastRun.mission_no ? (
-              <Link
-                to={`/missions?mission=${lastRun.mission_no}`}
-                className="num text-xs text-accent underline-offset-2 hover:underline"
+              <button
+                type="button"
+                onClick={() => setProcessMissionNo(lastRun.mission_no)}
+                className="num text-xs text-accent hover:underline"
               >
-                查看任务 {lastRun.mission_no} →
-              </Link>
+                查看这次巡查的过程 →
+              </button>
             ) : null}
           </div>
           <p className="mt-2 text-[11px] leading-relaxed text-muted">
@@ -135,7 +138,7 @@ export default function MonitoringPage() {
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]">
         <Panel>
-          <SectionHeading eyebrow="Configuration" title="巡查配置" />
+          <SectionHeading title="巡查配置" />
           {config.loading && !current ? (
             <LoadingRows rows={3} className="mt-5" />
           ) : (
@@ -226,7 +229,7 @@ export default function MonitoringPage() {
         <Panel padded={false}>
           <div className="flex items-center justify-between px-5 py-4">
             <div>
-              <div className="label mb-1">Run History</div>
+              <div className="label mb-1">运行历史</div>
               <h3 className="text-base font-semibold tracking-tight text-ink">巡查运行历史</h3>
             </div>
             <button type="button" onClick={runs.reload} className="btn-ghost px-3 py-1.5 text-xs">
@@ -250,7 +253,8 @@ export default function MonitoringPage() {
                     <th className="px-3 py-3 font-normal">开始时间</th>
                     <th className="px-3 py-3 font-normal">耗时</th>
                     <th className="px-3 py-3 font-normal">异常</th>
-                    <th className="px-5 py-3 font-normal">任务</th>
+                    <th className="px-3 py-3 font-normal">任务</th>
+                    <th className="px-5 py-3 font-normal"></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -266,7 +270,10 @@ export default function MonitoringPage() {
                         initial={{ opacity: 0 }}
                         animate={{ opacity: 1 }}
                         transition={{ duration: 0.36, ease: EASE, delay: index * 0.03 }}
-                        className="border-t border-line transition-colors hover:bg-canvas-alt"
+                        onClick={() => record.mission_no && setProcessMissionNo(record.mission_no)}
+                        className={`border-t border-line transition-colors hover:bg-canvas-alt ${
+                          record.mission_no ? "cursor-pointer" : ""
+                        }`}
                       >
                         <td className="px-5 py-3">
                           <span className="flex items-center gap-2">
@@ -286,16 +293,14 @@ export default function MonitoringPage() {
                             <span className="ml-1.5 text-signal-ok/80">· 已触发</span>
                           ) : null}
                         </td>
-                        <td className="px-5 py-3">
+                        <td className="num px-3 py-3 text-2xs text-muted">
+                          {record.mission_no ?? "—"}
+                        </td>
+                        <td className="px-5 py-3 text-right">
                           {record.mission_no ? (
-                            <Link
-                              to={`/missions?mission=${record.mission_no}`}
-                              className="num text-xs text-accent/90 underline-offset-2 hover:underline"
-                            >
-                              {record.mission_no}
-                            </Link>
+                            <span className="text-xs text-accent">查看过程</span>
                           ) : (
-                            <span className="text-xs text-faint">—</span>
+                            <span className="text-xs text-faint">未触发</span>
                           )}
                         </td>
                       </motion.tr>
@@ -311,7 +316,7 @@ export default function MonitoringPage() {
       <Panel padded={false}>
         <div className="flex items-center justify-between px-5 py-4">
           <div>
-            <div className="label mb-1">Model Usage</div>
+            <div className="label mb-1">模型用量</div>
             <h3 className="text-base font-semibold tracking-tight text-ink">模型调用明细</h3>
           </div>
           <button type="button" onClick={usage.reload} className="btn-ghost px-3 py-1.5 text-xs">
@@ -366,12 +371,14 @@ export default function MonitoringPage() {
                     className="border-t border-line transition-colors hover:bg-canvas-alt"
                   >
                     <td className="px-5 py-3">
-                      <Link
-                        to={`/missions?mission=${run.mission_no}`}
-                        className="num text-xs text-ink underline-offset-2 hover:text-accent hover:underline"
+                      <button
+                        type="button"
+                        onClick={() => setProcessMissionNo(run.mission_no)}
+                        className="num text-xs text-ink hover:text-accent hover:underline"
+                        title="查看该次运行的调查过程"
                       >
                         {run.mission_no}
-                      </Link>
+                      </button>
                     </td>
                     <td className="px-3 py-3 text-xs text-muted">
                       <div className="truncate">{run.model_name}</div>
@@ -397,6 +404,12 @@ export default function MonitoringPage() {
           )}
         </div>
       </Panel>
+
+      <MissionProcessDrawer
+        open={Boolean(processMissionNo)}
+        missionNo={processMissionNo}
+        onClose={() => setProcessMissionNo(null)}
+      />
     </div>
   );
 }
