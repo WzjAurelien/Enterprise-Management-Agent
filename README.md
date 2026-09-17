@@ -42,6 +42,18 @@ python3.12 -m venv .venv
 - 健康检查：<http://127.0.0.1:8000/health>
 - OpenAPI：<http://127.0.0.1:8000/openapi.json>
 
+再启动前端（另开一个终端）：
+
+```bash
+cd v1/frontend
+npm install
+npm run dev            # http://127.0.0.1:5173
+```
+
+`vite.config.mjs` 已把 `/api` 与 `/health` 代理到本机 8000，浏览器不跨域。
+后端未启动时前端会自动回退到内置演示数据，界面右上角可手动切换三种数据来源
+（真实连接 / 演示沙盒 / 离线演示）。
+
 `.env.example` 默认使用不调用外部模型的 `fixture` Provider，足够完成前端开发和接口联调。需要验证真实大模型时，每位开发者在自己的 `.env` 中配置自己的DeepSeek密钥，不得通过Git、聊天或日志共享密钥。
 
 Windows第一次部署请按 [`v1/docs/deployment-windows.md`](v1/docs/deployment-windows.md) 执行；macOS/Linux参照 [`v1/docs/deployment.md`](v1/docs/deployment.md)。架构与API细节见 [`v1/README.md`](v1/README.md)，全部公开接口的用途、参数、异步轮询、分页和统一错误格式见 [`v1/README.md` 第11节](v1/README.md#11-前端api说明)。
@@ -94,6 +106,26 @@ Swagger页面用于人工调试，`/openapi.json` 是前端生成类型和客户
 - **前端体验**：重构经营助手、任务中心、任务详情和巡查入口，持续展示计划、工具调用、证据与清晰的主方案/备选方案，并修复路由黑屏、来源切换和文字闪烁。
 
 真实人工审批、正式业务执行、执行后指标复验和用户权限体系仍在后续阶段。
+任务以「方案已生成、等待审批」（`ACTION_PENDING`）结束**是当前版本的终点，不是缺陷**。
+
+### 界面与性能调整（2026-09-17）
+
+- **风格改为米白极简**：底色由深色改为米白，去掉三维主视觉与全部装饰动效
+  （呼吸光点、脉冲环、扫描扫光、径向光晕、玻璃模糊），圆角与 1px 描边分层。
+- **信息层级按客户视角重排**：任务中心收敛进经营助手左侧的「任务」分栏；
+  经营看板只保留四个数（等你批准 / 已完成 / 需要跟进 / 证据覆盖率）与一个待办列表；
+  模型用量与工具契约移入新增的「系统能力」页。状态术语一律翻译成客户语言。
+- **调查过程随处可查**：任何列表点一行都能打开调查过程抽屉，
+  巡查运行记录同样可点开，看到那次巡查的计划、工具轨迹与证据。
+- **清理死依赖与分包**：移除 three.js / @react-three/fiber / @react-three/drei；
+  动效改用纯 CSS（不再依赖动效库）；四个页面按路由懒加载，
+  首包 gzip 由 112KB 降至约 90KB。
+- **两个真实缺陷已修**：抽屉遮罩关闭后残留导致整页不可点；
+  任务终态改为由风险门控决定（只读复核计 `COMPLETED`，需审批动作计 `ACTION_PENDING`）。
+- **模型交互的两个硬约束已写入文档**：DeepSeek 的 `reasoning_tokens` 也计入
+  `max_tokens`（输出上限过小会导致正文被截断），且输出上限与
+  `AGENT_INVESTIGATION_TIMEOUT_SECONDS` 必须同步放宽。详见 `v1/backend/README.md`。
+
 
 ## 产品边界
 

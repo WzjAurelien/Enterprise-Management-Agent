@@ -11,8 +11,26 @@
 | 构建 | Vite 5 + TypeScript 5（严格模式） | `tsc -b` 与 `vite build` 都可以独立通过 |
 | 视图 | React 18 + react-router-dom 6（Hash 路由） | 构建产物可直接静态托管，不需要服务端 fallback |
 | 样式 | Tailwind CSS 3 | 设计令牌集中在 `tailwind.config.js`，无 UI 组件库依赖 |
-| 动效 | framer-motion（界面）+ three.js / @react-three/fiber（主视觉） | 三维场景懒加载，首屏不阻塞 |
+| 动效 | **纯 CSS**（12KB 级），不引入动效库 | 见下方「为什么不用动效库」 |
+| 打包 | 路由级 `lazy` + react/vendor 分包 | 首包 gzip ≈ 90KB，页面分片按需加载 |
 | 数据 | 自建轻量 fetch 客户端 + `useAsyncData` / `usePolling` | 不引入状态管理库，行为可预测 |
+
+### 为什么不用动效库
+
+界面里的动效只有两类：**淡入/上浮**（列表与卡片入场）和**位移**（抽屉与弹层）。
+这类动效交给 CSS 合成器处理即可，不需要 JS 参与；而引入动效库的代价是：
+
+- 体积：framer-motion 的独立分片 gzip 约 40KB；
+- 渲染：`motion` 组件每次渲染都要生成内联样式（实测迁移后内联样式数 1 → 0）；
+- 主线程：JS 驱动的动画每一帧都要占用主线程，列表较长时与滚动争用。
+
+迁移后逐个入场的延迟用 CSS `nth-child` 规则表达（见 `index.css` 的 `.stagger-list`），
+既不写内联样式也不需要在 JS 里为每一项算延迟。
+
+**更重要的是它顺带消除了两个真实事故的共同根源**：抽屉遮罩残留导致整页不可点、
+以及路由切换后整页空白 —— 两者都是因为依赖了动效库的 `exit` 回调。
+现在所有出场都是「随开关直接挂载 / 卸载」，动画只做入场；
+即使动画失效，最坏也只是没有动效，不会出现不可点或空白。
 
 ### 为什么 `vite.config.mjs` 而不是 `.ts`
 
@@ -161,23 +179,26 @@ findings=20 candidates=4 risks=4（推荐 L2 REQUIRE_APPROVAL）
 中文零乱码，商品名/客户名全部正确
 ```
 
-> 一次模糊任务约 6～7 万输入 + 3 万输出 token、耗时 1～2.5 分钟。真实模型下任务到达
-> `ACTION_PENDING` 后仍需 30～60 秒才写入结果，见 2.3 节的终态判定说明。
+> 一次模糊任务约 4～7 万输入 + 3 万输出 token、耗时 1～3 分钟。
 
-### 2.3 终态判定：为什么不能只看 mission_status（已修复）
+### 2.3 终态与结果的写入顺序
 
-只读调查的最后阶段是「生成方案 → 风险审查 → 写运行结果」，而 `complete_plan` 在
-**图执行结束时就把 mission_status 置为 `ACTION_PENDING`**，此时 `result_url` 里
-`latest_run.status` 仍是 `RUNNING`、`result` 还是 `null`。真实模型下这段窗口很宽：
-实测一次任务在 `ACTION_PENDING` 之后**又过了约 100 秒**才写入结果。
+只读调查的最后阶段是「生成方案 → 风险审查 → 写运行结果」。
+**结果与终态在同一个数据库事务里写入**（`AgentRepository.finish_run`：
+先 `UPDATE agent_runs SET output_payload, run_status='SUCCEEDED'`，
+同一事务再 `UPDATE missions SET mission_status`），因此两者原子生效，
+不存在"状态已终态但结果还没落库"的中间态。
 
-第一版前端按「mission_status 进入终态就停止轮询」实现，结果是在这个窗口内停下，
-界面长期停在「任务已结束，但该运行没有返回结构化结果」——**即使后端随后成功**。
-这是我最初把它写成"已知行为边界"的判断失误：它不是可以接受的边界，而是一个会让
-成功看起来像失败的缺陷。现在的判定是：
+历史上这里有过一个真实缺陷：`complete_plan` 在图执行结束时就先把
+`mission_status` 写成 `ACTION_PENDING`，而结果要到最后一步才写，
+真实模型下这段窗口实测**长达约 100 秒**。当时前端按「进入终态就停止轮询」实现，
+于是长期停在「任务已结束，但该运行没有返回结构化结果」——**即使后端随后成功**。
+根因已在上面的写入顺序中修掉。
+
+轮询仍保留第二个条件，用于兜住状态与结果短暂不一致，以及真正失败的情形：
 
 ```text
-停止轮询 ⇔ mission_status 进入终态【且】latest_run.status != "RUNNING"
+停止轮询 ⇔ mission_status 进入终态【且】latest_run.run_status != "RUNNING"
 ```
 
 `useMissionPoll` 在 mission_status 已是终态时会先探一次 `result_url`，只要
@@ -252,7 +273,7 @@ ASSISTANT 消息上。于是调查一旦失败（或进程中断导致 `finish_t
 | 是否有结构化结果 | 8/11（3 次失败，全部落在最后一步） | 连续成功 |
 | **模型调用次数** | 固定 **10** 次 | **6~7** 次（−35%） |
 | **输入 token** | 平均 **55,000** | **33,800~38,200**（−31%） |
-| 工具观测 | 6 次（**6 次模型往返**） | 6 次（**2 次模型往返**） |
+| 工具观测 | 6 次（**6 次模型往返**） | 6 次（**2 次模型往返**，并行执行） |
 | 模型耗时 | 平均 115 秒 | 95~104 秒 |
 | 结果完整性 | 20 发现 / 4 方案 | 20 发现 / 4 方案，`coverage=1.0` |
 
@@ -387,22 +408,51 @@ evidence: EVD-… ×2，confidence=1.0，含 SHA-256 哈希
 
 ## 4. 页面与接口对应
 
+导航收敛为四项，任务中心已并入经营助手：
+
 | 页面 | 路由 | 使用接口 |
 | --- | --- | --- |
-| 经营驾驶舱 | `/` | `GET /api/v1/dashboard/summary`、`GET /api/v1/meta/capabilities`、`GET /api/v1/missions?limit=6` |
-| 经营助手 | `/assistant` | `POST /assistant/ask-async`、`GET /missions/{no}`（轮询状态）、`GET /missions/{no}/result`、`GET /missions/{no}/timeline`、`GET /missions/{no}/evidence`、`GET /assistant/sessions`、`GET /assistant/sessions/{id}` |
-| 任务中心 | `/missions?mission=MSN-...` | `GET /missions`（游标分页 + 状态/来源筛选）、`GET /missions/{no}`、`result`、`timeline`、`evidence` |
-| 巡查与用量 | `/monitoring` | `GET/PUT /monitoring/operating-scan`、`POST /monitoring/operating-scan/run-now`、`GET /monitoring/operating-scan/runs`、`GET /metrics/model-usage` |
+| 经营看板 | `/` | `GET /dashboard/summary`、`GET /missions?limit=30`、`GET /metrics/agent-quality` |
+| 经营助手 | `/assistant` | `POST /assistant/ask-async`、`GET /missions/{no}`（轮询）、`/result`、`/timeline`、`/evidence`、`GET /assistant/sessions`、`/sessions/{id}`、`GET /missions`（左侧「任务」分栏，游标分页 + 状态筛选） |
+| 巡查 | `/monitoring` | `GET/PUT /monitoring/operating-scan`、`POST .../run-now`、`GET .../runs`、`GET /metrics/model-usage` |
+| 系统能力 | `/capabilities` | `GET /meta/capabilities`、`GET /metrics/model-usage`、`GET /metrics/agent-quality` |
+
+**为什么把任务中心并进助手**：同一个任务原本在两个页面都能打开、都显示时间线与证据，
+客户的心智是"我提了个问题 → 看结果"，不需要先理解"任务"这个抽象层。
+现在助手左侧是「对话 / 任务 / 巡查」三档，任务档带状态筛选与游标分页。
+旧路径 `/missions` 重定向到 `/assistant`（`Missions.tsx` 保留但未挂路由）。
+
+**为什么把用量与工具契约移到「系统能力」**：模型用量是成本视角、
+工具契约是技术自证，都不属于客户每天要看的东西。从客户主路径移开后，
+看板只留四个数与一个待办列表。
+
+`ACTION_PENDING` 在界面上的文案是「等你批准」，`FAILED` 是「未成功」，
+`INVESTIGATING` 是「正在查证」——状态术语一律翻译成客户语言。
 
 ### 轮询与终态
 
 前端每 2.5 秒请求 `status_url`，`PLANNING` / `INVESTIGATING` / `EXECUTING` / `VERIFYING`
 视为运行中；`ACTION_PENDING` / `COMPLETED` / `PARTIAL` / `FAILED` / `CANCELLED` 视为终态。
-**但终态不等于结果已就绪**：`ACTION_PENDING` 会比结果落库早约 100 秒，所以停止轮询的条件是
-「mission_status 进入终态 **且** `latest_run.status != "RUNNING"`」，细节见 2.3 节。
+
+停止轮询的条件是「mission_status 进入终态 **且** `latest_run.run_status != "RUNNING"`」：
+后端先准备结果、再写入终态，因此正常情况下终态到达时结果已经可读；
+保留第二个条件是为了兜住"状态与结果短暂不一致"的窗口，并用 `useMissionResume`
+做自愈重探，避免出现"任务已结束但没有结构化结果"的空面板。
+
+**终态由风险门控决定，不是"只要调查成功"**：
+
+| 推荐方案的风险判定 | 终态 | 含义 |
+| --- | --- | --- |
+| `REQUIRE_APPROVAL` / `REQUIRE_DUAL_APPROVAL` | `ACTION_PENDING` | 方案已生成，等待负责人确认 |
+| `DRAFT_ONLY`（只读复核，L0/L1） | `COMPLETED` | 无需审批，已交付 |
+| 方案生成降级（没有可审批对象） | `COMPLETED` | 证据与风险分级仍然完整交付 |
+| 未取得足够证据 | `PARTIAL` | 附缺证据说明与已消耗用量 |
+
+只看**推荐方案**，不看备选：备选里存在需审批的路径不应把任务挂进审批队列。
+
+界面明确提示：`ACTION_PENDING` 代表方案已生成、等待审批，**不是接口失败**；
+`run_status === "FAILED"` 时直接展示失败原因与已消耗的调用与 Token。
 超过 6 分钟仍未结束会停止轮询并提示「轮询已暂停」，避免页面无限请求。
-界面明确提示：只读调查通常以 `ACTION_PENDING` 结束，代表方案已生成、等待审批，
-**不是接口失败**；`run_status === "FAILED"` 时直接展示失败原因与已消耗的调用与 Token。
 
 ### 不做的事
 
@@ -435,14 +485,25 @@ v1/frontend/
     │   ├── mock.ts            内置演示数据服务（含状态机推进）
     │   └── demoData.ts        演示语料：计划、方案、风险、证据、时间线
     ├── components/
-    │   ├── three/             LoopScene（three.js 场景）、LoopHero（主视觉编排）
-    │   ├── layout/AppShell    侧边导航、通道状态、页面转场
-    │   ├── mission/           时间线、证据抽屉、调查过程面板
-    │   └── ui/                Panel / StatusChip / CountUp / Stagger 等基础件
+    │   ├── layout/
+    │   │   ├── AppShell             顶部导航、通道状态、页面转场
+    │   │   └── PageErrorBoundary    页面级错误边界（渲染异常不再白屏）
+    │   ├── mission/
+    │   │   ├── DrawerShell          抽屉外壳（遮罩随开关挂载，不残留）
+    │   │   ├── MissionProcessDrawer 调查过程抽屉，可加载任意任务
+    │   │   ├── MissionInspector     计划 / 发现 / 方案 / 风险 / 时间线
+    │   │   ├── EvidenceDrawer       证据链明细
+    │   │   └── TimelineStream       审计时间线
+    │   └── ui/                Card / Motion(纯 CSS 动效) 等基础件
     ├── hooks/                 useAsyncData、usePolling、useChannel、useMissionPoll
     ├── lib/format.ts          数值/时间格式化与语义标签映射
-    └── pages/                 Home、Assistant、Missions、Monitoring
+    └── pages/                 Home、Assistant、Monitoring、Capabilities
 ```
+
+`Capabilities`（系统能力）承载工具契约、模型用量与质量评测。
+这些属于"证明 Agent 可靠"的材料，从客户主路径上移开，避免看板与助手页被技术细节占满。
+`Missions.tsx` 仍保留但未挂路由：任务中心已收敛进经营助手左侧的「任务」分栏，
+旧路径 `/missions` 重定向到 `/assistant`。
 
 ## 6. 动效说明
 
