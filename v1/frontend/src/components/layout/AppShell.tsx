@@ -7,6 +7,7 @@ import { api, resetDemoData, switchChannel } from "@/api/client";
 import type { DemoAdvanceResult, DemoSandboxState } from "@/api/types";
 import { useChannel } from "@/hooks/useChannel";
 import { EASE } from "@/components/ui/Motion";
+import { PageErrorBoundary } from "./PageErrorBoundary";
 
 const NAV = [
   { to: "/", label: "经营看板" },
@@ -85,17 +86,23 @@ export default function AppShell() {
       </header>
 
       <main className="mx-auto max-w-[86rem] px-4 py-7 sm:px-6">
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={location.pathname}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.16, ease: EASE }}
-          >
+        {/*
+          刻意不用 AnimatePresence mode="wait"：
+          它的语义是"旧页面退出动画结束后"才挂载新页面。一旦退出动画没有正常回调
+          （framer-motion 的 exit 在本项目里已经出现过"淡到 0 却不卸载"的问题），
+          新页面就永远不会挂载 —— 表现为切换导航后整页空白、必须刷新才能看到。
+          现在只做入场淡入：页面立即挂载；最坏情况是没有动画，但不会空白。
+        */}
+        <motion.div
+          key={location.pathname}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.16, ease: EASE }}
+        >
+          <PageErrorBoundary resetKey={location.pathname}>
             <Outlet />
-          </motion.div>
-        </AnimatePresence>
+          </PageErrorBoundary>
+        </motion.div>
       </main>
 
       <AnimatePresence>
