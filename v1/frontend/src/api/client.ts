@@ -1,5 +1,6 @@
 import type {
   AgentQualitySummary,
+  DashboardCharts,
   ApiErrorResponse,
   AssistantAskRequest,
   AsyncAssistantAccepted,
@@ -347,6 +348,14 @@ export const api = {
     return request<AgentQualitySummary>(
       withQuery(`${BASE}/metrics/agent-quality`, { limit }),
     );
+  },
+
+  /**
+   * 经营看板图表数据：订单缺口、仓库库存、临期分布、低库存、品类构成。
+   * 一次取回全部分组，看板上切换图表开关不需要重新请求。
+   */
+  dashboardCharts(): Promise<DashboardCharts> {
+    return request<DashboardCharts>(`${BASE}/dashboard/charts`);
   },
 
   demoState(): Promise<DemoSandboxState> {

@@ -412,7 +412,7 @@ evidence: EVD-… ×2，confidence=1.0，含 SHA-256 哈希
 
 | 页面 | 路由 | 使用接口 |
 | --- | --- | --- |
-| 经营看板 | `/` | `GET /dashboard/summary`、`GET /missions?limit=30`、`GET /metrics/agent-quality` |
+| 经营看板 | `/` | `GET /dashboard/charts`（图表与 KPI，一次取回全部分组） |
 | 经营助手 | `/assistant` | `POST /assistant/ask-async`、`GET /missions/{no}`（轮询）、`/result`、`/timeline`、`/evidence`、`GET /assistant/sessions`、`/sessions/{id}`、`GET /missions`（左侧「任务」分栏，游标分页 + 状态筛选） |
 | 巡查 | `/monitoring` | `GET/PUT /monitoring/operating-scan`、`POST .../run-now`、`GET .../runs`、`GET /metrics/model-usage` |
 | 系统能力 | `/capabilities` | `GET /meta/capabilities`、`GET /metrics/model-usage`、`GET /metrics/agent-quality` |
@@ -423,8 +423,28 @@ evidence: EVD-… ×2，confidence=1.0，含 SHA-256 哈希
 旧路径 `/missions` 重定向到 `/assistant`（`Missions.tsx` 保留但未挂路由）。
 
 **为什么把用量与工具契约移到「系统能力」**：模型用量是成本视角、
-工具契约是技术自证，都不属于客户每天要看的东西。从客户主路径移开后，
-看板只留四个数与一个待办列表。
+工具契约是技术自证，都不属于客户每天要看的东西。
+
+**看板的图表可勾选**：客户关心的重点随角色与场景变化，固定摆几张图必然有一半是噪音。
+五张可选图表（订单交付缺口 / 仓库库存 / 临期分布 / 低于安全库存 / 库存品类构成）
+由 `GET /dashboard/charts` **一次取回全部数据**，勾选与取消只切换渲染、不重新请求；
+选择结果写入 localStorage，刷新后保持。布局随选中数量自适应：单图占满整行，
+多图两列——单图时若仍用两列会拉出一张又宽又扁的图。
+
+图表全部自绘（纯 CSS + 内联 SVG），不引入图表库：
+这里只需要横向条、堆叠条与一个环形图，图表库的体积与默认风格
+（阴影、网格、图例）都与当前极简米白风格冲突，覆盖成本高于自绘。
+数据量只有十几到二十几行，因此直接标注数值，不做坐标轴与网格。
+
+**一个容易忽略的口径问题**：图表全部锚定 `v_simulation_context.simulation_date`，
+不锚定系统当前时间。演示沙盒会把模拟日期推进到未来（种子订单是 9/14~9/16，
+模拟日期已到 9/25），用 `CURDATE()` 计算"当前进行中"会得到空结果。
+所有库存与缺口计算复用已有的只读视图（`v_inventory_position`、
+`v_expiring_inventory`、`v_order_fulfillment_risk`），不在接口里重算，
+避免与 Agent 工具形成第二套口径。
+
+> 图表注意：`BarChart` 默认所有条**共用刻度**。若按每行各自的最大值缩放，
+> 6030 与 210 会画成一样长，属于误导性的图表。
 
 `ACTION_PENDING` 在界面上的文案是「等你批准」，`FAILED` 是「未成功」，
 `INVESTIGATING` 是「正在查证」——状态术语一律翻译成客户语言。

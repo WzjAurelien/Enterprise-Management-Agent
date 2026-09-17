@@ -400,6 +400,41 @@ export interface AgentQualitySummary {
   average_token_count: number;
 }
 
+/** GET /api/v1/dashboard/charts —— 经营看板图表数据 */
+export interface DashboardCharts {
+  /** 全部数据按模拟业务日期计算，沙盒推进日期后口径同步变化 */
+  simulation_date: string | null;
+  totals: {
+    open_orders: number;
+    at_risk_lines: number;
+    inventory_total: number;
+    low_stock_items: number;
+  };
+  orders: {
+    order_no: string;
+    customer_name: string;
+    delivery_date: string;
+    order_status: string;
+    open_qty: number;
+    available_qty: number;
+    shortage_qty: number;
+  }[];
+  warehouses: {
+    warehouse_name: string;
+    on_hand_qty: number;
+    expiring_30d_qty: number;
+    lot_count: number;
+  }[];
+  expiry_buckets: { bucket: string; lot_count: number; qty: number }[];
+  low_stock: {
+    item_name: string;
+    item_type: string;
+    on_hand_qty: number;
+    safety_stock_qty: number;
+  }[];
+  categories: { item_type: string; item_count: number; on_hand_qty: number }[];
+}
+
 export interface ToolCapability {
   name: string;
   purpose: string;

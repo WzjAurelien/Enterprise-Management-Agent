@@ -11,6 +11,7 @@ from maixu_agent.agent.providers import build_model_provider
 from maixu_agent.agent.service import AgentService
 from maixu_agent.config import get_settings
 from maixu_agent.domain.agent import AgentInvestigationResult
+from maixu_agent.domain.dashboard_charts import DashboardCharts
 from maixu_agent.domain.decisioning import (
     ModelUsageSummary,
     MonitoringJobConfig,
@@ -79,6 +80,7 @@ from maixu_agent.domain.runtime import (
 from maixu_agent.infrastructure.database import get_engine
 from maixu_agent.infrastructure.agent_repository import AgentRepository
 from maixu_agent.infrastructure.conversation_repository import ConversationRepository
+from maixu_agent.infrastructure.dashboard_chart_repository import DashboardChartRepository
 from maixu_agent.infrastructure.mission_repository import MissionRepository
 from maixu_agent.infrastructure.monitoring_repository import MonitoringRepository
 from maixu_agent.infrastructure.demo_repository import DemoRepository
@@ -449,6 +451,17 @@ def get_system_capabilities() -> SystemCapabilities:
             for name, contract in TOOL_CONTRACTS.items()
         ],
     )
+
+
+@app.get("/api/v1/dashboard/charts", response_model=DashboardCharts)
+def get_dashboard_charts() -> DashboardCharts:
+    """经营看板图表数据：订单缺口、仓库库存、临期分布、低库存、品类构成。
+
+    一次返回全部图表分组，看板上切换图表开关不需要重新请求。
+    全部按模拟业务日期计算（演示沙盒推进日期后口径同步变化）。
+    """
+    data = DashboardChartRepository(get_engine()).payload()
+    return DashboardCharts(**data)
 
 
 @app.get("/api/v1/dashboard/summary", response_model=DashboardSummary)
