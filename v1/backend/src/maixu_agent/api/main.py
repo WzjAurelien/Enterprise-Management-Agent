@@ -215,6 +215,7 @@ def investigate_mission(mission: MissionRead) -> AgentInvestigationResult:
         tools,
         repository,
         max_tool_retries=settings.tool_max_retries,
+        investigation_timeout_seconds=settings.agent_investigation_timeout_seconds,
     ).investigate(mission)
 
 

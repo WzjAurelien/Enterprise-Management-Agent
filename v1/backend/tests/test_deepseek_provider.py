@@ -231,3 +231,102 @@ def test_parser_tolerates_escaped_newlines_and_code_fences() -> None:
     fenced = '```json\n{"summary": "a\\nb", "count": 2}\n```'
     stripped = re.sub(r"^```(?:json)?\s*|\s*```$", "", fenced.strip())
     assert DeepSeekProvider._loads_tolerant(stripped) == {"summary": "a\nb", "count": 2}
+
+
+def test_truncated_response_retries_with_a_larger_budget() -> None:
+    """finish_reason="length" 时必须抬预算重试，而不是报 JSON 解析失败。
+
+    真实现象（DeepSeek 的 reasoning_tokens 计入 max_tokens）：
+      max_tokens=5000  -> reasoning 5000 / content 长度 0   -> JSONDecodeError
+      max_tokens=16000 -> reasoning 2773 / content 16401    -> 正常
+    """
+    seen_max_tokens: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        seen_max_tokens.append(payload["max_tokens"])
+        if len(seen_max_tokens) == 1:
+            return httpx.Response(
+                200,
+                request=request,
+                json={
+                    "choices": [
+                        {
+                            "finish_reason": "length",
+                            "message": {"content": ""},
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 100, "completion_tokens": 5000},
+                },
+            )
+        return httpx.Response(200, request=request, json=goal_spec_response())
+
+    provider = DeepSeekProvider(
+        make_settings(),
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+        retry_backoff_seconds=0,
+    )
+
+    result = provider.understand(make_mission())
+
+    assert result.objective == "识别订单履约风险"
+    # 第二次请求使用了更大的 max_tokens
+    assert len(seen_max_tokens) == 2
+    assert seen_max_tokens[1] > seen_max_tokens[0]
+    # 两次请求都是独立的模型调用，用量如实累加
+    usage = provider.usage_snapshot()
+    assert usage.model_call_count == 2
+    assert usage.output_tokens == 5000 + 30
+
+
+def test_truncated_response_reports_actionable_error_when_budget_is_exhausted() -> None:
+    """抬到上限仍被截断时，报错必须点明原因与调整方向。"""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            request=request,
+            json={
+                "choices": [{"finish_reason": "length", "message": {"content": ""}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 10},
+            },
+        )
+
+    provider = DeepSeekProvider(
+        make_settings(),
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+        retry_backoff_seconds=0,
+    )
+
+    with pytest.raises(ValueError, match="truncated by max_tokens"):
+        provider.understand(make_mission())
+
+
+def test_empty_content_without_length_flag_is_also_treated_as_failure() -> None:
+    """有些网关返回空 content 但 finish_reason 不是 length，同样必须抬预算重试。"""
+
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(
+                200,
+                request=request,
+                json={
+                    "choices": [{"finish_reason": "stop", "message": {"content": ""}}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 0},
+                },
+            )
+        return httpx.Response(200, request=request, json=goal_spec_response())
+
+    provider = DeepSeekProvider(
+        make_settings(),
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+        retry_backoff_seconds=0,
+    )
+
+    result = provider.understand(make_mission())
+
+    assert result.objective == "识别订单履约风险"
+    assert calls["n"] == 2

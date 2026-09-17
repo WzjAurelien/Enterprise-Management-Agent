@@ -23,17 +23,25 @@ class AgentService:
         tools: ToolRegistry,
         repository: AgentRepository,
         max_tool_retries: int = 1,
+        investigation_timeout_seconds: float = 300,
     ) -> None:
         self.provider = provider
         self.repository = repository
+        self.investigation_timeout_seconds = investigation_timeout_seconds
         self.graph = InvestigationGraph(
-            provider, tools, repository, max_tool_retries=max_tool_retries
+            provider,
+            tools,
+            repository,
+            max_tool_retries=max_tool_retries,
+            max_elapsed_seconds=investigation_timeout_seconds,
         )
 
     def investigate(self, mission: MissionRead) -> AgentInvestigationResult:
+        # 整次调查的模型调用总预算。与图内的 max_elapsed_seconds 用同一个值，
+        # 避免"图允许跑 300 秒、provider 却因 150 秒截止提前抛错"的不一致。
         set_deadline = getattr(self.provider, "set_deadline_seconds", None)
         if callable(set_deadline):
-            set_deadline(150)
+            set_deadline(self.investigation_timeout_seconds)
         agent_run_id = self.repository.start_run(
             mission_id=mission.mission_id,
             provider_name=self.provider.provider_name,

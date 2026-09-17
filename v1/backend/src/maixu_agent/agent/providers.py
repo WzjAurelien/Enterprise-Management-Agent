@@ -329,10 +329,17 @@ class OpenAICompatibleProvider:
         self._output_tokens = 0
         self._model_latency_ms = 0
         self.call_timeout_seconds = settings.agent_model_call_timeout_seconds
+        self.output_budget_retry_grace_seconds = 120.0
         self._deadline_monotonic: float | None = None
 
     def set_deadline_seconds(self, seconds: float) -> None:
         self._deadline_monotonic = monotonic() + max(seconds, 1)
+
+    def extend_deadline_seconds(self, extra_seconds: float) -> None:
+        """在已有截止时间上追加预算（用于抬 max_tokens 后的重试）。"""
+        if self._deadline_monotonic is None:
+            return
+        self._deadline_monotonic += max(extra_seconds, 0.0)
 
     def understand(self, mission: MissionRead) -> GoalSpec:
         prompt = {
@@ -690,44 +697,78 @@ class OpenAICompatibleProvider:
     ) -> StructuredOutput:
         schema = output_type.model_json_schema()
         started = monotonic()
-        self._model_call_count += 1
-        request_body = {
-            "model": self.model_name,
-            "temperature": 0,
-            "max_tokens": self.max_output_tokens,
-            "response_format": {"type": "json_object"},
-            "messages": [
-                {
-                    "role": "system",
-                    "content": (
-                        "You are an evidence-grounded SME operations agent. "
-                        f"{instruction} Return JSON matching this schema: "
-                        f"{json.dumps(schema, ensure_ascii=False)}"
-                    ),
-                },
-                {
-                    "role": "user",
-                    "content": json.dumps(payload, ensure_ascii=False),
-                },
-            ],
-        }
-        try:
-            response = self._post_with_retry(request_body)
-        finally:
-            self._model_latency_ms += int((monotonic() - started) * 1000)
-        response.raise_for_status()
-        response_payload = response.json()
-        usage = response_payload.get("usage", {})
-        self._input_tokens += int(
-            usage.get("prompt_tokens", usage.get("input_tokens", 0)) or 0
+        instruction_block = (
+            "You are an evidence-grounded SME operations agent. "
+            f"{instruction} Return JSON matching this schema: "
+            f"{json.dumps(schema, ensure_ascii=False)}"
         )
-        self._output_tokens += int(
-            usage.get("completion_tokens", usage.get("output_tokens", 0)) or 0
-        )
-        content = response_payload["choices"][0]["message"]["content"].strip()
-        if content.startswith("```"):
-            content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content)
-        return output_type.model_validate(self._loads_tolerant(content))
+        user_block = json.dumps(payload, ensure_ascii=False)
+
+        # DeepSeek 的 reasoning_tokens 也计入 max_tokens。推理一长就会把预算吃光，
+        # 正文被截断（finish_reason="length"）甚至返回空 content，表现为
+        # "JSONDecodeError: Expecting value: line 1 column 1"。真实现象：
+        #   max_tokens=5000 -> reasoning 5000 / content 长度 0   （不可解析）
+        #   max_tokens=16000 -> reasoning 2773 / content 16401  （正常）
+        # 因此这里识别截断并自动抬预算重试一次，而不是把它当成格式错误吞掉。
+        max_tokens = self.max_output_tokens
+        last_error: Exception | None = None
+        # 允许抬预算两次（5000 -> 10000 -> 20000），因为实测有些跨领域场景
+        # 连 10000 都不够：content_len=9752 仍被 finish_reason="length" 截断。
+        for attempt in range(3):
+            request_body = {
+                "model": self.model_name,
+                "temperature": 0,
+                "max_tokens": max_tokens,
+                "response_format": {"type": "json_object"},
+                "messages": [
+                    {"role": "system", "content": instruction_block},
+                    {"role": "user", "content": user_block},
+                ],
+            }
+            self._model_call_count += 1
+            try:
+                response = self._post_with_retry(request_body)
+                response.raise_for_status()
+                response_payload = response.json()
+            finally:
+                self._model_latency_ms += int((monotonic() - started) * 1000)
+            usage = response_payload.get("usage", {})
+            self._input_tokens += int(
+                usage.get("prompt_tokens", usage.get("input_tokens", 0)) or 0
+            )
+            self._output_tokens += int(
+                usage.get("completion_tokens", usage.get("output_tokens", 0)) or 0
+            )
+            choice = response_payload["choices"][0]
+            finish_reason = choice.get("finish_reason")
+            content = (choice["message"].get("content") or "").strip()
+            if content.startswith("```"):
+                content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content)
+
+            truncated = finish_reason == "length" or not content
+            if truncated and attempt < 2:
+                boosted = min(max(max_tokens * 2, 8000), 32768)
+                if boosted > max_tokens:
+                    max_tokens = boosted
+                    # 抬预算会让这次响应更慢，必须同步延长总截止时间，
+                    # 否则重试还没写完就被 deadline 判死（实测会报
+                    # "Agent model-call deadline exceeded"）。
+                    self.extend_deadline_seconds(self.output_budget_retry_grace_seconds)
+                    last_error = ValueError(
+                        "model response was truncated by max_tokens "
+                        f"(finish_reason={finish_reason}, content_len={len(content)}); "
+                        f"retrying with max_tokens={max_tokens}"
+                    )
+                    continue
+            if truncated:
+                raise ValueError(
+                    "model response was truncated by max_tokens even after raising the "
+                    f"budget (finish_reason={finish_reason}, content_len={len(content)}, "
+                    f"max_tokens={max_tokens}). 请提高 LLM_MAX_OUTPUT_TOKENS 或缩小任务范围。"
+                )
+            return output_type.model_validate(self._loads_tolerant(content))
+        assert last_error is not None
+        raise last_error
 
     def _post_with_retry(self, request_body: dict[str, Any]) -> httpx.Response:
         """带指数退避与抖动的请求重试。
