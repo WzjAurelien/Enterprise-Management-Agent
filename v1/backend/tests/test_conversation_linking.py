@@ -198,7 +198,10 @@ def test_successful_turn_links_session_message_to_mission(
     mission_no = accepted["mission_no"]
     try:
         status = _wait_for_terminal(client, mission_no)
-        assert status == "ACTION_PENDING", status
+        # fixture Provider 推荐的是只读复核方案（DRAFT_ONLY），没有需要批准的动作，
+        # 因此终态是 COMPLETED 而不是 ACTION_PENDING。审批信号来自风险门控，
+        # 不是"调查成功了"——详见 AgentService._terminal_status。
+        assert status == "COMPLETED", status
 
         session = client.get(f"/api/v1/assistant/sessions/{session_id}").json()
         missions_in_messages = [

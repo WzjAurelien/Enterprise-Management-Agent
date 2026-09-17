@@ -9,6 +9,7 @@ from maixu_agent.domain.decisioning import (
     ProposedAction,
     ProposedActionType,
     SolutionPortfolio,
+    SolutionRiskAssessment,
 )
 from maixu_agent.domain.missions import MissionRead
 from maixu_agent.infrastructure.agent_repository import AgentRepository
@@ -144,11 +145,7 @@ class AgentService:
                 plan_id=state.get("plan_id"),
                 output_payload=result.model_dump(mode="json"),
                 usage=self.provider.usage_snapshot(),
-                mission_status=(
-                    "ACTION_PENDING"
-                    if state["run_status"] == "EVIDENCE_READY"
-                    else "PARTIAL"
-                ),
+                mission_status=self._terminal_status(state, portfolio, risk_assessments),
             )
             usage = self.provider.usage_snapshot()
             save_eval = getattr(self.repository, "save_eval", None)
@@ -197,6 +194,35 @@ class AgentService:
         recorder = getattr(self.repository, "record_progress", None)
         if callable(recorder):
             recorder(mission_id, **event)
+
+    def _terminal_status(
+        self,
+        state: dict,
+        portfolio: SolutionPortfolio | None,
+        risk_assessments: list[SolutionRiskAssessment],
+    ) -> str:
+        """决定任务的终态。
+
+        规则：只有**推荐方案确实需要人工审批**时才是 ACTION_PENDING，否则是 COMPLETED。
+
+        为什么不能一律置为 ACTION_PENDING：只读巡检（如定时巡查触发的经营体检）
+        没有任何需要批准的业务动作，却也被标成"待审批"，导致看板"等你批准"被灌水，
+        客户点进去发现没有可批的东西。审批信号必须来自风险门控，而不是"调查成功了"。
+        """
+        if state["run_status"] != "EVIDENCE_READY":
+            return "PARTIAL"
+        if portfolio is None:
+            # 方案生成降级：没有可审批的对象，按已完成交付
+            return "COMPLETED"
+        by_key = {item.solution_key: item for item in risk_assessments}
+        recommended = by_key.get(portfolio.recommended_solution_key)
+        if recommended is None:
+            return "COMPLETED"
+        return (
+            "ACTION_PENDING"
+            if recommended.decision.value != "DRAFT_ONLY"
+            else "COMPLETED"
+        )
 
     def _validate_solution_evidence(self, portfolio, observations) -> None:
         available = {
