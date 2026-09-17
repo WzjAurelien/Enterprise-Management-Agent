@@ -1,4 +1,3 @@
-import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useState } from "react";
 
 import { api } from "@/api/client";
@@ -7,8 +6,9 @@ import type {
   MissionRead,
   MissionTimelineResponse,
 } from "@/api/types";
-import { EASE } from "@/components/ui/Motion";
 import { LoadingRows, StatusChip } from "@/components/ui/Card";
+import { DrawerShell } from "./DrawerShell";
+import { EvidenceDrawer } from "./EvidenceDrawer";
 import { MissionInspector, RunSummaryStrip } from "./MissionInspector";
 import { relativeTime } from "@/lib/format";
 
@@ -34,6 +34,9 @@ export function MissionProcessDrawer({
   const [durationMs, setDurationMs] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // 过程抽屉里点证据编号要能打开证据明细，否则就是死按钮
+  const [evidenceOpen, setEvidenceOpen] = useState(false);
+  const [evidenceNo, setEvidenceNo] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open || !missionNo) return;
@@ -85,107 +88,93 @@ export function MissionProcessDrawer({
     return () => window.clearInterval(timer);
   }, [open, missionNo, mission]);
 
-  useEffect(() => {
-    if (!open) return;
-    const handler = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [open, onClose]);
 
   const running = mission
     ? ["PLANNING", "INVESTIGATING", "EXECUTING", "VERIFYING"].includes(mission.mission_status)
     : false;
 
   return (
-    <AnimatePresence>
-      {open ? (
-        <>
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.18 }}
-            onClick={onClose}
-            className="fixed inset-0 z-40 bg-ink/20"
-          />
-          <motion.aside
-            initial={{ x: "100%" }}
-            animate={{ x: 0 }}
-            exit={{ x: "100%" }}
-            transition={{ duration: 0.28, ease: EASE }}
-            className="fixed inset-y-0 right-0 z-50 flex w-full max-w-2xl flex-col border-l border-line bg-surface"
-          >
-            <header className="border-b border-line px-5 py-4">
-              <div className="flex items-start justify-between gap-4">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <StatusChip status={mission?.mission_status} />
-                    {running ? (
-                      <span className="text-2xs text-accent">过程每 4 秒自动刷新</span>
-                    ) : null}
-                  </div>
-                  <h3 className="mt-2 truncate text-base font-semibold text-ink">
-                    {mission?.title || missionNo || "任务详情"}
-                  </h3>
-                  <p className="num mt-1 text-2xs text-faint">
-                    {missionNo}
-                    {mission ? ` · 更新于 ${relativeTime(mission.updated_at)}` : ""}
-                  </p>
-                </div>
-                <button type="button" onClick={onClose} className="btn-ghost shrink-0 text-xs">
-                  关闭
-                </button>
+    <>
+      <DrawerShell open={open} onClose={onClose} widthClass="max-w-2xl">
+        <header className="border-b border-line px-5 py-4">
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusChip status={mission?.mission_status} />
+                {running ? (
+                  <span className="text-2xs text-accent">过程每 4 秒自动刷新</span>
+                ) : null}
               </div>
-
-              {mission?.source_text ? (
-                <p className="mt-3 rounded-xl bg-surface-sunken px-3.5 py-2.5 text-xs leading-relaxed text-muted">
-                  {mission.source_text.length > 220
-                    ? `${mission.source_text.slice(0, 220)}…`
-                    : mission.source_text}
-                </p>
-              ) : null}
-
-              {result ? (
-                <div className="mt-3">
-                  <RunSummaryStrip result={result} durationMs={durationMs ?? undefined} />
-                </div>
-              ) : null}
-            </header>
-
-            <div className="min-h-0 flex-1">
-              {loading && !mission ? (
-                <div className="p-5">
-                  <LoadingRows rows={5} />
-                </div>
-              ) : error ? (
-                <div className="p-5">
-                  <p className="rounded-xl bg-signal-danger-soft px-4 py-3 text-xs leading-relaxed text-signal-danger">
-                    读取任务过程失败：{error}
-                  </p>
-                </div>
-              ) : (
-                <MissionInspector
-                  result={result}
-                  timeline={timeline}
-                  loading={running}
-                  defaultTab={running && !result ? "timeline" : "plan"}
-                />
-              )}
+              <h3 className="mt-2 truncate text-base font-semibold text-ink">
+                {mission?.title || missionNo || "任务详情"}
+              </h3>
+              <p className="num mt-1 text-2xs text-faint">
+                {missionNo}
+                {mission ? ` · 更新于 ${relativeTime(mission.updated_at)}` : ""}
+              </p>
             </div>
+            <button type="button" onClick={onClose} className="btn-ghost shrink-0 text-xs">
+              关闭
+            </button>
+          </div>
 
-            {running ? (
-              <footer className="border-t border-line px-5 py-3">
-                <p className="text-2xs leading-relaxed text-muted">
-                  任务仍在运行，过程会自动刷新。已完成的工具调用与证据会实时出现在「审计时间线」中，
-                  最终结论与用量在任务结束后写入。
-                </p>
-              </footer>
-            ) : null}
-          </motion.aside>
-        </>
-      ) : null}
-    </AnimatePresence>
+          {mission?.source_text ? (
+            <p className="mt-3 rounded-xl bg-surface-sunken px-3.5 py-2.5 text-xs leading-relaxed text-muted">
+              {mission.source_text.length > 220
+                ? `${mission.source_text.slice(0, 220)}…`
+                : mission.source_text}
+            </p>
+          ) : null}
+
+          {result ? (
+            <div className="mt-3">
+              <RunSummaryStrip result={result} durationMs={durationMs ?? undefined} />
+            </div>
+          ) : null}
+        </header>
+
+        <div className="min-h-0 flex-1">
+          {loading && !mission ? (
+            <div className="p-5">
+              <LoadingRows rows={5} />
+            </div>
+          ) : error ? (
+            <div className="p-5">
+              <p className="rounded-xl bg-signal-danger-soft px-4 py-3 text-xs leading-relaxed text-signal-danger">
+                读取任务过程失败：{error}
+              </p>
+            </div>
+          ) : (
+            <MissionInspector
+              result={result}
+              timeline={timeline}
+              loading={running}
+              defaultTab={running && !result ? "timeline" : "plan"}
+              onOpenEvidence={(evidenceNo) => {
+                setEvidenceNo(evidenceNo ?? null);
+                setEvidenceOpen(true);
+              }}
+            />
+          )}
+        </div>
+
+        {running ? (
+          <footer className="border-t border-line px-5 py-3">
+            <p className="text-2xs leading-relaxed text-muted">
+              任务仍在运行，过程会自动刷新。已完成的工具调用与证据会实时出现在「审计时间线」中，
+              最终结论与用量在任务结束后写入。
+            </p>
+          </footer>
+        ) : null}
+      </DrawerShell>
+
+      {/* 证据明细叠加在过程抽屉之上，zIndex 更高，关闭后不影响下层 */}
+      <EvidenceDrawer
+        open={evidenceOpen}
+        missionNo={missionNo}
+        focusEvidenceNo={evidenceNo}
+        onClose={() => setEvidenceOpen(false)}
+      />
+    </>
   );
 }

@@ -1,10 +1,11 @@
-import { AnimatePresence, motion } from "framer-motion";
+import { motion } from "framer-motion";
 import { useEffect, useMemo, useState } from "react";
 
 import { api } from "@/api/client";
 import type { EvidenceView } from "@/api/types";
-import { EASE } from "@/components/ui/Motion";
 import { EmptyState, LoadingRows, ToneChip } from "@/components/ui/Card";
+import { EASE } from "@/components/ui/Motion";
+import { DrawerShell } from "./DrawerShell";
 import { TOOL_LABEL, formatDateTime, formatDecimal, formatNumber } from "@/lib/format";
 import { useAsyncData } from "@/hooks/useChannel";
 
@@ -61,24 +62,7 @@ export function EvidenceDrawer({
   }, [items]);
 
   return (
-    <AnimatePresence>
-      {open ? (
-        <>
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.26 }}
-            onClick={onClose}
-            className="fixed inset-0 z-40 bg-canvas-alt"
-          />
-          <motion.aside
-            initial={{ x: "100%" }}
-            animate={{ x: 0 }}
-            exit={{ x: "100%" }}
-            transition={{ duration: 0.44, ease: EASE }}
-            className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[46rem] flex-col border-l border-line bg-surface"
-          >
+    <DrawerShell open={open} onClose={onClose} widthClass="max-w-[46rem]" zIndex={60}>
             <header className="flex items-start justify-between gap-4 border-b border-line px-6 py-5">
               <div className="min-w-0">
                 <div className="label mb-1.5">Evidence Chain</div>
@@ -153,10 +137,7 @@ export function EvidenceDrawer({
                 )}
               </div>
             </div>
-          </motion.aside>
-        </>
-      ) : null}
-    </AnimatePresence>
+    </DrawerShell>
   );
 }
 
