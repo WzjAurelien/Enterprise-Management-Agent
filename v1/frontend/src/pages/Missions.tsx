@@ -1,0 +1,401 @@
+import { motion } from "framer-motion";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+
+import { api } from "@/api/client";
+import type { MissionRead } from "@/api/types";
+import { useAsyncData, useChannel } from "@/hooks/useChannel";
+import { useMissionResume } from "@/hooks/useMissionResume";
+import { EASE } from "@/components/ui/Motion";
+import {
+  EmptyState,
+  KeyValue,
+  LoadingRows,
+  Panel,
+  SectionHeading,
+  StatusChip,
+  ToneChip,
+} from "@/components/ui/Card";
+import { EvidenceDrawer } from "@/components/mission/EvidenceDrawer";
+import { MissionInspector, RunSummaryStrip } from "@/components/mission/MissionInspector";
+import {
+  PRIORITY_META,
+  formatDateTime,
+  formatNumber,
+  relativeTime,
+  statusMeta,
+  toneDot,
+} from "@/lib/format";
+
+const STATUS_FILTERS: { key: string; label: string }[] = [
+  { key: "", label: "全部" },
+  { key: "PLANNING", label: "规划中" },
+  { key: "INVESTIGATING", label: "调查中" },
+  { key: "ACTION_PENDING", label: "待审批" },
+  { key: "COMPLETED", label: "已交付" },
+  { key: "PARTIAL", label: "部分完成" },
+  { key: "FAILED", label: "已失败" },
+];
+
+const SOURCE_FILTERS: { key: string; label: string }[] = [
+  { key: "", label: "全部来源" },
+  { key: "USER", label: "用户任务" },
+  { key: "MONITOR", label: "巡查发现" },
+  { key: "API", label: "接口创建" },
+];
+
+export default function MissionsPage() {
+  const channel = useChannel();
+  const [params, setParams] = useSearchParams();
+  const selectedNo = params.get("mission");
+
+  const [status, setStatus] = useState("");
+  const [source, setSource] = useState("");
+  const [items, setItems] = useState<MissionRead[]>([]);
+  const [cursor, setCursor] = useState<number | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [focusEvidence, setFocusEvidence] = useState<string | null>(null);
+
+  const list = useAsyncData(
+    () =>
+      api.missions({
+        limit: 20,
+        mission_status: status || undefined,
+        source_type: source || undefined,
+      }),
+    [status, source, channel.channel],
+  );
+
+  useEffect(() => {
+    if (list.data) {
+      setItems(list.data.items);
+      setCursor(list.data.next_cursor);
+    }
+  }, [list.data]);
+
+  const loadMore = useCallback(async () => {
+    if (!cursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const page = await api.missions({
+        limit: 20,
+        cursor,
+        mission_status: status || undefined,
+        source_type: source || undefined,
+      });
+      setItems((prev) => [...prev, ...page.items]);
+      setCursor(page.next_cursor);
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [cursor, loadingMore, source, status]);
+
+  // 深链进入时若没有选中任务，自动选中第一条
+  useEffect(() => {
+    if (!selectedNo && items.length) {
+      setParams({ mission: items[0].mission_no }, { replace: true });
+    }
+  }, [items, selectedNo, setParams]);
+
+  const selected = useMemo(
+    () => items.find((item) => item.mission_no === selectedNo) ?? null,
+    [items, selectedNo],
+  );
+
+  const detail = useAsyncData(
+    () =>
+      selectedNo
+        ? Promise.all([
+            api.mission(selectedNo),
+            api.missionResult(selectedNo).catch(() => null),
+            api.missionTimeline(selectedNo).catch(() => null),
+          ])
+        : Promise.resolve(null),
+    [selectedNo, channel.channel],
+    { enabled: Boolean(selectedNo) },
+  );
+
+  const [mission, result, timeline] = detail.data ?? [null, null, null];
+
+  // 结果自愈：已选任务进入终态但还没有结果载荷时低频复查，
+  // 避免"后端其实成功了、界面却停在没有结果"。
+  useMissionResume(
+    selectedNo,
+    Boolean(
+      mission &&
+        !result?.latest_run?.result &&
+        result?.latest_run?.run_status !== "FAILED" &&
+        !["PLANNING", "INVESTIGATING", "EXECUTING", "VERIFYING"].includes(
+          mission.mission_status,
+        ),
+    ),
+    detail.reload,
+  );
+
+  return (
+    <div className="mx-auto max-w-[100rem] px-6 py-10">
+      <SectionHeading
+        eyebrow="Mission Center"
+        title="任务中心"
+        description="按状态与来源筛选任务，使用 mission_id 游标分页。选择任务后可查看结构化结果、审计时间线与证据链。"
+        action={
+          <button type="button" onClick={list.reload} className="btn-ghost px-3 py-1.5 text-xs">
+            刷新列表
+          </button>
+        }
+      />
+
+      <div className="mt-6 flex flex-wrap items-center gap-2">
+        {STATUS_FILTERS.map((filter) => (
+          <FilterChip
+            key={filter.key || "all"}
+            label={filter.label}
+            active={status === filter.key}
+            onClick={() => setStatus(filter.key)}
+          />
+        ))}
+        <span className="mx-1 hidden h-4 w-px bg-white/10 sm:block" />
+        {SOURCE_FILTERS.map((filter) => (
+          <FilterChip
+            key={filter.key || "all-source"}
+            label={filter.label}
+            active={source === filter.key}
+            onClick={() => setSource(filter.key)}
+          />
+        ))}
+      </div>
+
+      <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]">
+        <Panel padded={false} className="min-h-[32rem] overflow-hidden">
+          <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-3.5">
+            <span className="label">任务列表</span>
+            <span className="num text-2xs text-mist-300/70">
+              {formatNumber(items.length)} 条已加载
+            </span>
+          </div>
+          <div className="max-h-[42rem] overflow-y-auto px-3 py-3">
+            {list.loading && items.length === 0 ? (
+              <LoadingRows rows={6} />
+            ) : items.length === 0 ? (
+              <EmptyState
+                title="没有符合条件的任务"
+                description="调整筛选条件，或在经营助手中提交一个新的经营问题。"
+              />
+            ) : (
+              <ul className="space-y-1.5">
+                {items.map((item, index) => {
+                  const meta = statusMeta(item.mission_status);
+                  const active = item.mission_no === selectedNo;
+                  return (
+                    <motion.li
+                      key={item.mission_no}
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.4, ease: EASE, delay: Math.min(index * 0.02, 0.24) }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setParams({ mission: item.mission_no }, { replace: true })}
+                        className={`w-full rounded-xl border px-3.5 py-3 text-left transition-all duration-300 ease-silk ${
+                          active
+                            ? "border-amber-core/40 bg-amber-core/[0.08]"
+                            : "border-white/[0.06] bg-white/[0.02] hover:border-white/[0.14] hover:bg-white/[0.04]"
+                        }`}
+                      >
+                        <span className="flex items-start justify-between gap-3">
+                          <span className="line-clamp-2 min-w-0 text-xs leading-snug text-mist-100">
+                            {item.title || "未命名任务"}
+                          </span>
+                          <span className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${toneDot(meta.tone)}`} />
+                        </span>
+                        <span className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10px] text-mist-300/70">
+                          <span className="num">{item.mission_no}</span>
+                          <span>·</span>
+                          <span>{meta.label}</span>
+                          <span>·</span>
+                          <span>v{item.current_plan_version}</span>
+                          <span>·</span>
+                          <span>{relativeTime(item.updated_at)}</span>
+                        </span>
+                      </button>
+                    </motion.li>
+                  );
+                })}
+              </ul>
+            )}
+            {cursor !== null ? (
+              <button
+                type="button"
+                onClick={() => void loadMore()}
+                disabled={loadingMore}
+                className="mt-3 w-full rounded-xl border border-white/[0.07] bg-white/[0.02] px-3 py-2 text-xs text-mist-200 transition-all hover:border-white/[0.15] hover:bg-white/[0.05] disabled:opacity-50"
+              >
+                {loadingMore ? "加载中…" : "加载下一页"}
+              </button>
+            ) : items.length > 0 ? (
+              <p className="mt-3 text-center font-mono text-[10px] uppercase tracking-[0.14em] text-mist-300/50">
+                next_cursor = null · 已到末页
+              </p>
+            ) : null}
+          </div>
+        </Panel>
+
+        <Panel padded={false} className="min-h-[32rem] overflow-hidden">
+          {!selectedNo ? (
+            <div className="p-6">
+              <EmptyState title="选择一个任务" description="左侧列表中选择任务后查看其交付结果。" />
+            </div>
+          ) : detail.loading && !mission ? (
+            <div className="p-6">
+              <LoadingRows rows={5} />
+            </div>
+          ) : !mission ? (
+            <div className="p-6">
+              <EmptyState
+                title="任务不存在"
+                description="该任务号没有查询到记录，可能已被清理。请从列表中重新选择。"
+              />
+            </div>
+          ) : (
+            <MissionDetail
+              mission={mission}
+              listMeta={selected}
+              result={result}
+              timeline={timeline}
+              onOpenEvidence={(evidenceNo) => {
+                setFocusEvidence(evidenceNo ?? null);
+                setDrawerOpen(true);
+              }}
+            />
+          )}
+        </Panel>
+      </div>
+
+      <EvidenceDrawer
+        open={drawerOpen}
+        missionNo={selectedNo}
+        focusEvidenceNo={focusEvidence}
+        onClose={() => setDrawerOpen(false)}
+      />
+    </div>
+  );
+}
+
+function FilterChip({
+  label,
+  active,
+  onClick,
+}: {
+  label: string;
+  active: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`rounded-full border px-3 py-1.5 text-[11px] transition-all duration-300 ease-silk ${
+        active
+          ? "border-amber-core/45 bg-amber-core/[0.12] text-amber-glow"
+          : "border-white/[0.08] bg-white/[0.02] text-mist-300 hover:border-white/[0.16] hover:text-mist-100"
+      }`}
+    >
+      {label}
+    </button>
+  );
+}
+
+function MissionDetail({
+  mission,
+  listMeta,
+  result,
+  timeline,
+  onOpenEvidence,
+}: {
+  mission: MissionRead;
+  listMeta: MissionRead | null;
+  result: Awaited<ReturnType<typeof api.missionResult>> | null;
+  timeline: Awaited<ReturnType<typeof api.missionTimeline>> | null;
+  onOpenEvidence: (evidenceNo?: string) => void;
+}) {
+  const lastRun = result?.latest_run ?? null;
+  const payload = lastRun?.result ?? null;
+  const planVersion = listMeta?.current_plan_version ?? mission.current_plan_version;
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="border-b border-white/[0.06] px-6 py-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="num mb-1.5 text-2xs text-mist-300/70">{mission.mission_no}</div>
+            <h3 className="text-base font-semibold tracking-tight text-mist-50">
+              {mission.title || "未命名任务"}
+            </h3>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusChip status={mission.mission_status} />
+            <ToneChip
+              label={`优先级 ${PRIORITY_META[mission.priority].label}`}
+              tone={PRIORITY_META[mission.priority].tone}
+            />
+            <ToneChip
+              label={mission.source_type === "MONITOR" ? "巡查发现" : "用户任务"}
+              tone="idle"
+            />
+          </div>
+        </div>
+
+        <p className="mt-3 rounded-xl border border-white/[0.06] bg-white/[0.02] px-4 py-3 text-xs leading-relaxed text-mist-200">
+          {mission.source_text}
+        </p>
+
+        <div className="mt-4">
+          <KeyValue
+            columns={4}
+            items={[
+              { label: "创建时间", value: formatDateTime(mission.created_at) },
+              { label: "更新时间", value: formatDateTime(mission.updated_at) },
+              { label: "计划版本", value: `v${planVersion}`, mono: true },
+              {
+                label: "运行状态",
+                value: lastRun
+                  ? `${lastRun.run_status} · ${formatNumber(lastRun.model_call_count)} 次模型调用`
+                  : "尚未运行调查",
+              },
+            ]}
+          />
+        </div>
+
+        {payload ? (
+          <div className="mt-4">
+            <RunSummaryStrip result={payload} durationMs={lastRun?.model_latency_ms} />
+          </div>
+        ) : null}
+
+        {mission.constraints.length ? (
+          <div className="mt-4 flex flex-wrap gap-2">
+            {mission.constraints.map((constraint) => (
+              <span
+                key={constraint.key}
+                className="chip border-white/10 bg-white/[0.03] text-mist-300"
+                title={constraint.description}
+              >
+                {constraint.constraint_type} · {constraint.key}
+              </span>
+            ))}
+          </div>
+        ) : null}
+      </div>
+
+      <div className="min-h-0 flex-1">
+        <MissionInspector
+          result={payload}
+          timeline={timeline}
+          loading={lastRun?.run_status === "RUNNING"}
+          onOpenEvidence={onOpenEvidence}
+        />
+      </div>
+    </div>
+  );
+}

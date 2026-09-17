@@ -37,23 +37,33 @@ class AgentService:
             state = self.graph.run(mission)
             portfolio = None
             risk_assessments = []
+            solution_error: str | None = None
             if state["run_status"] == "EVIDENCE_READY":
-                portfolio = self.provider.propose_solutions(
-                    mission,
-                    state["goal_spec"],
-                    state["observations"],
-                    state["answer"],
-                )
-                self._validate_solution_evidence(portfolio, state["observations"])
-                evaluator = DeterministicRiskEvaluator()
-                confidence = Decimal(str(state["validation"].evidence_coverage))
-                risk_assessments = [
-                    evaluator.evaluate(candidate, confidence)
-                    for candidate in portfolio.candidates
-                ]
-                self.repository.save_decision_package(
-                    mission.mission_id, portfolio, risk_assessments
-                )
+                # 方案生成是整条链路的最后一步，也是唯一不影响事实性结论的模型调用。
+                # 它失败时绝不能连累已经完成的工具调用与证据——真实现象：
+                # 模型多写一个字段（extra_forbidden）就让 10 次调用、6 次工具取证全部作废。
+                # 因此这里降级为"无方案"，仍然交付有证据的发现。
+                try:
+                    portfolio = self.provider.propose_solutions(
+                        mission,
+                        state["goal_spec"],
+                        state["observations"],
+                        state["answer"],
+                    )
+                    self._validate_solution_evidence(portfolio, state["observations"])
+                    evaluator = DeterministicRiskEvaluator()
+                    confidence = Decimal(str(state["validation"].evidence_coverage))
+                    risk_assessments = [
+                        evaluator.evaluate(candidate, confidence)
+                        for candidate in portfolio.candidates
+                    ]
+                    self.repository.save_decision_package(
+                        mission.mission_id, portfolio, risk_assessments
+                    )
+                except Exception as exc:  # noqa: BLE001 - 降级而非失败
+                    portfolio = None
+                    risk_assessments = []
+                    solution_error = f"{type(exc).__name__}: {exc}"[:1000]
             result = AgentInvestigationResult(
                 mission_no=mission.mission_no,
                 run_status=state["run_status"],
@@ -68,6 +78,7 @@ class AgentService:
                 answer=state["answer"],
                 solution_portfolio=portfolio,
                 risk_assessments=risk_assessments,
+                solution_portfolio_error=solution_error,
             )
             self.repository.finish_run(
                 agent_run_id=agent_run_id,

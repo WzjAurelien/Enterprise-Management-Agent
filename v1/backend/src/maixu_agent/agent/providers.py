@@ -1,8 +1,10 @@
 import json
+import random
 import re
+import time
 from decimal import Decimal
 from time import monotonic
-from typing import Protocol, TypeVar
+from typing import Any, Protocol, TypeVar
 
 import httpx
 from pydantic import BaseModel
@@ -294,10 +296,16 @@ class OpenAICompatibleProvider:
     provider_name = "openai_compatible"
     agent_mode = "LLM"
 
+    # 服务端瞬时故障与限流：重试有意义
+    RETRYABLE_STATUS_CODES = frozenset({408, 409, 425, 429, 500, 502, 503, 504})
+
     def __init__(
         self,
         settings: Settings,
         client: httpx.Client | None = None,
+        max_retries: int | None = None,
+        retry_backoff_seconds: float = 1.5,
+        retry_max_backoff_seconds: float = 8.0,
     ) -> None:
         if settings.llm_api_key is None:
             raise ValueError("LLM_API_KEY is required for openai_compatible provider")
@@ -305,6 +313,11 @@ class OpenAICompatibleProvider:
         self.base_url = settings.llm_base_url.rstrip("/")
         self.api_key = settings.llm_api_key.get_secret_value()
         self.client = client or httpx.Client(timeout=60)
+        self.max_retries = (
+            settings.llm_max_retries if max_retries is None else max_retries
+        )
+        self.retry_backoff_seconds = retry_backoff_seconds
+        self.retry_max_backoff_seconds = retry_max_backoff_seconds
         self.input_cost_per_million = settings.llm_input_cost_per_million
         self.output_cost_per_million = settings.llm_output_cost_per_million
         self._model_call_count = 0
@@ -578,10 +591,18 @@ class OpenAICompatibleProvider:
             "Choose exactly one next action after observing the current evidence. "
             "Use CALL_TOOL only when another registered query is necessary to answer "
             "the current question; provide concrete input values, never templates or "
-            "step references. Use FINISH when the existing evidence is sufficient. "
+            "step references. "
+            "IMPORTANT: batch independent read-only queries into a single CALL_TOOL "
+            "step via tool_calls, because every step costs one full model round trip. "
+            "When several entities must be inspected and none of their inputs depend "
+            "on another query's output, request them together in tool_calls (up to "
+            "the remaining budget) instead of one query per step. "
+            "Never place two calls with the same tool and same input in one step, and "
+            "never batch a call whose input depends on another call's output. "
+            "Use FINISH when the existing evidence is sufficient. "
             "Use REPLAN only when the investigation approach is no longer viable. "
-            "Do not repeat the same tool with the same input. Prefer the most informative "
-            "single next query and stay within the remaining tool-call budget.",
+            "Do not repeat a tool and input that an earlier step already executed. "
+            "Stay within the remaining tool-call budget.",
             prompt,
         )
 
@@ -645,30 +666,27 @@ class OpenAICompatibleProvider:
         schema = output_type.model_json_schema()
         started = monotonic()
         self._model_call_count += 1
-        try:
-            response = self.client.post(
-                f"{self.base_url}/chat/completions",
-                headers={"Authorization": f"Bearer {self.api_key}"},
-                json={
-                    "model": self.model_name,
-                    "temperature": 0,
-                    "response_format": {"type": "json_object"},
-                    "messages": [
-                        {
-                            "role": "system",
-                            "content": (
-                                "You are an evidence-grounded SME operations agent. "
-                                f"{instruction} Return JSON matching this schema: "
-                                f"{json.dumps(schema, ensure_ascii=False)}"
-                            ),
-                        },
-                        {
-                            "role": "user",
-                            "content": json.dumps(payload, ensure_ascii=False),
-                        },
-                    ],
+        request_body = {
+            "model": self.model_name,
+            "temperature": 0,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        "You are an evidence-grounded SME operations agent. "
+                        f"{instruction} Return JSON matching this schema: "
+                        f"{json.dumps(schema, ensure_ascii=False)}"
+                    ),
                 },
-            )
+                {
+                    "role": "user",
+                    "content": json.dumps(payload, ensure_ascii=False),
+                },
+            ],
+        }
+        try:
+            response = self._post_with_retry(request_body)
         finally:
             self._model_latency_ms += int((monotonic() - started) * 1000)
         response.raise_for_status()
@@ -683,7 +701,68 @@ class OpenAICompatibleProvider:
         content = response_payload["choices"][0]["message"]["content"].strip()
         if content.startswith("```"):
             content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content)
-        return output_type.model_validate_json(content)
+        return output_type.model_validate(self._loads_tolerant(content))
+
+    def _post_with_retry(self, request_body: dict[str, Any]) -> httpx.Response:
+        """带指数退避与抖动的请求重试。
+
+        真实现象：单次结构化调用要跑 20～30 秒，期间会偶发
+        ``[SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol``
+        ——连接被中途掐断，且**可能连续多次**发生（实测某次任务的 3 次尝试全部断连，
+        19.5 秒内耗尽后整次调查失败）。因此：
+        - 重试次数默认 4 次（共 5 次尝试）；
+        - 退避按指数增长并封顶，另加 ±30% 抖动，避免多个并发调用同步重连；
+        - 5xx 与 429 也重试（服务端瞬时故障、限流），但 4xx 其余状态不重试，
+          避免把鉴权或请求体错误拖成长任务。
+
+        注意 ``_model_call_count`` 只在进入本方法前自增一次：重试是同一个逻辑调用，
+        不应被计成多次模型调用而虚增用量。
+        """
+        attempts = self.max_retries + 1
+        last_error: Exception | None = None
+        last_response: httpx.Response | None = None
+        for attempt in range(attempts):
+            if attempt:
+                base = min(
+                    self.retry_backoff_seconds * (2 ** (attempt - 1)),
+                    self.retry_max_backoff_seconds,
+                )
+                jitter = base * 0.3 * (2 * random.random() - 1)
+                time.sleep(max(base + jitter, 0.1))
+            try:
+                response = self.client.post(
+                    f"{self.base_url}/chat/completions",
+                    headers={"Authorization": f"Bearer {self.api_key}"},
+                    json=request_body,
+                )
+            except httpx.TransportError as exc:
+                # 包含 SSL EOF、连接重置、读写超时等传输层故障
+                last_error = exc
+                last_response = None
+                continue
+            if response.status_code in self.RETRYABLE_STATUS_CODES:
+                last_response = response
+                last_error = None
+                continue
+            return response
+        if last_error is not None:
+            raise last_error
+        assert last_response is not None
+        return last_response
+
+    @staticmethod
+    def _loads_tolerant(content: str) -> Any:
+        """解析模型返回的 JSON，容忍字符串内的裸控制字符。
+
+        真实现象：DeepSeek 在 JSON 字符串值里直接输出未转义的换行符，形如
+        ``"description": "第一行\n第二行"``（换行是真实字符而不是 \\n 转义），
+        这违反 JSON 规范，严格解析会抛
+        ``Invalid JSON: control character (\\u0000-\\u001F) found while parsing a string``，
+        导致已经完成的工具调用与证据全部作废。json 模块的 strict=False 允许
+        字符串内出现控制字符，正是为这类"接近合法"的输入准备的，且不会放宽
+        结构性错误的检查。
+        """
+        return json.loads(content, strict=False)
 
 
 class DeepSeekProvider(OpenAICompatibleProvider):

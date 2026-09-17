@@ -127,7 +127,20 @@ class ConversationRepository:
         next_cursor = int(rows[-1]["conversation_session_id"]) if len(rows) == limit else None
         return ConversationListResponse(items=items, next_cursor=next_cursor)
 
-    def start_turn(self, session_no: str, question: str) -> int:
+    def start_turn(
+        self,
+        session_no: str,
+        question: str,
+        mission_id: int | None = None,
+    ) -> int:
+        """写入本轮提问的 USER 消息，并立即绑定任务。
+
+        为什么 USER 消息也要带 mission_id：本轮的 ASSISTANT 消息只在调查成功时
+        由 finish_turn 写入。如果 USER 消息不绑定任务，一旦调查失败
+        （或进程中断导致 finish_turn 从未执行），这条会话与它的任务就永久失去
+        关联——前端无法再从会话找到任务，用户会觉得"我的提问消失了"。
+        绑定后，任何终态都能从会话反查到任务并展示失败原因。
+        """
         with self.engine.begin() as connection:
             row = connection.execute(
                 text(
@@ -149,14 +162,16 @@ class ConversationRepository:
                 text(
                     """
                     INSERT INTO conversation_messages (
-                        conversation_session_id, turn_no, message_role, content
-                    ) VALUES (:session_id, :turn_no, 'USER', :content)
+                        conversation_session_id, turn_no, message_role, content,
+                        mission_id
+                    ) VALUES (:session_id, :turn_no, 'USER', :content, :mission_id)
                     """
                 ),
                 {
                     "session_id": row["conversation_session_id"],
                     "turn_no": turn_no,
                     "content": question,
+                    "mission_id": mission_id,
                 },
             )
             connection.execute(

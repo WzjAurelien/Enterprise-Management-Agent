@@ -2,12 +2,14 @@ from datetime import datetime
 from typing import Any
 
 import pytest
+from pydantic import BaseModel, ValidationError
 
 from maixu_agent.agent.graph import InvestigationGraph
 from maixu_agent.agent.providers import FixtureModelProvider
 from maixu_agent.domain.agent import (
     AgentPlan,
     AgentPlanStep,
+    EvidenceValidation,
     GoalSpec,
     GroundedAnswer,
     GroundedFinding,
@@ -270,6 +272,18 @@ class CountingProvider(DependentStepProvider):
             remaining_calls,
             feedback,
         )
+
+
+class BrokenSynthesisProvider(DependentStepProvider):
+    """模拟真实模型输出无法通过结构化校验的情况。
+
+    真实案例：deepseek-flash 在 GroundedFinding.severity 上输出字符串 "None"，
+    pydantic 的枚举正则校验失败，整次调查连同已完成的工具调用一起失败。
+    该 Provider 只用于验证降级分支，实际异常由测试用真实校验产生。
+    """
+
+    def synthesize(self, mission, goal, plan, observations, validation):
+        raise AssertionError("该 Provider 的 synthesize 由测试覆盖，不应直接调用")
 
 
 def make_mission(mission_id: int, mission_no: str) -> MissionRead:
@@ -570,3 +584,174 @@ def test_tool_execution_retries_once_after_transient_failure() -> None:
     assert state["run_status"] == "EVIDENCE_READY"
     assert tools.attempts == 2
     assert state["tool_call_count"] == 1
+
+
+def test_finding_severity_tolerates_model_placeholders() -> None:
+    """模型把枚举字段写成 "None"/"Moderate" 时应归一化，而不是让整次调查失败。"""
+    cases = {
+        "None": "INFO",
+        "none": "INFO",
+        "N/A": "INFO",
+        "": "INFO",
+        "Moderate": "MEDIUM",
+        "high": "HIGH",
+        "CRITICAL": "CRITICAL",
+    }
+    for raw, expected in cases.items():
+        finding = GroundedFinding(
+            domain="ORDER",
+            severity=raw,
+            statement="存在缺口。",
+            evidence_numbers=["EVD-TEST"],
+            recommended_action="复核。",
+        )
+        assert finding.severity == expected, raw
+
+    missing_domain = GroundedFinding(
+        domain="None",
+        severity="None",
+        statement="存在缺口。",
+        evidence_numbers=["EVD-TEST"],
+        recommended_action="复核。",
+    )
+    assert missing_domain.domain == "OPERATIONS"
+
+
+class UnparseableModelOutput(BaseModel):
+    """仅用于在测试中产生真实的 pydantic 校验异常。"""
+
+    score: int
+
+
+def make_validation_error() -> ValidationError:
+    try:
+        UnparseableModelOutput.model_validate({"score": "not-a-number"})
+    except ValidationError as exc:
+        return exc
+    raise AssertionError("构造校验异常失败")
+
+
+def test_unparseable_model_draft_degrades_to_deterministic_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """模型草稿无法解析时，保留已完成的证据并退化为纯确定性交付物。"""
+    graph = InvestigationGraph(
+        provider=BrokenSynthesisProvider(),
+        tools=FakeToolRegistry(),
+        repository=FakeRepository(),  # type: ignore[arg-type]
+    )
+    mission = make_mission(8, "MSN-DEGRADE")
+    observations = [
+        ToolObservation(
+            step_key="query_order_risk",
+            tool_name="get_order_fulfillment_risk",
+            invocation_no="INV-TEST",
+            output={
+                "lines": [{"item_code": "FG-CROISSANT-60", "shortage_qty": "140"}],
+                "evidence": [{"evidence_no": "EVD-TEST"}],
+            },
+        )
+    ]
+
+    def fake_synthesize(*_args: Any, **_kwargs: Any) -> GroundedAnswer:
+        raise make_validation_error()
+
+    monkeypatch.setattr(graph.provider, "synthesize", fake_synthesize)
+
+    state = graph._synthesize(  # noqa: SLF001 - 直接验证降级分支
+        {
+            "mission": mission,
+            "goal_spec": graph.provider.understand(mission),
+            "plan": graph.provider.create_plan(
+                mission, graph.provider.understand(mission)
+            ),
+            "observations": observations,
+            "validation": EvidenceValidation(
+                passed=True,
+                evidence_coverage=1.0,
+                supported_claims=1,
+                total_claims=1,
+                missing_items=[],
+                conflicts=[],
+            ),
+        }
+    )
+
+    answer = state["answer"]
+    assert len(answer.findings) == 1
+    assert answer.findings[0].evidence_numbers == ["EVD-TEST"]
+    # 缺少模型建议时使用兜底建议文本，而不是伪造模型输出
+    assert "请业务负责人" in answer.findings[0].recommended_action
+    assert answer.data_gaps == []
+    assert answer.next_questions == []
+
+
+def test_provider_validation_error_is_the_only_trigger_for_degradation() -> None:
+    """引用未知证据仍然必须失败：降级只针对模型输出无法解析的情况。"""
+    graph = InvestigationGraph(
+        provider=InvalidCitationProvider(),
+        tools=DependentStepToolRegistry(),
+        repository=FakeRepository(),  # type: ignore[arg-type]
+    )
+
+    with pytest.raises(ValueError, match="unknown evidence"):
+        graph.run(make_mission(9, "MSN-BAD-CITATION"))
+
+
+def test_grounded_answer_truncates_overlong_model_output() -> None:
+    """模型多给几条建议时截断，而不是让已经完成的调查失败。"""
+    findings = [
+        {
+            "domain": "ORDER",
+            "severity": "HIGH",
+            "statement": f"第 {index} 条发现。",
+            "evidence_numbers": ["EVD-TEST"],
+            "recommended_action": "复核。",
+        }
+        for index in range(22)
+    ]
+    answer = GroundedAnswer.model_validate(
+        {
+            "summary": "模型返回了超过上限的建议条数。",
+            "findings": findings,
+            "data_gaps": [f"缺口 {index}" for index in range(25)],
+            "next_questions": [f"问题 {index}" for index in range(14)],
+        }
+    )
+
+    assert len(answer.findings) == 20
+    assert len(answer.data_gaps) == 20
+    assert len(answer.next_questions) == 10
+    # 截断保留前若干条，顺序不变
+    assert answer.findings[0].statement == "第 0 条发现。"
+
+
+def test_deterministic_answer_derives_severity_from_record() -> None:
+    """没有显式 severity 的记录按业务状态推断严重度。"""
+    graph = InvestigationGraph(
+        provider=FixtureModelProvider(),
+        tools=FakeToolRegistry(),
+        repository=FakeRepository(),  # type: ignore[arg-type]
+    )
+    observations = [
+        ToolObservation(
+            step_key="query_order_risk",
+            tool_name="get_order_fulfillment_risk",
+            invocation_no="INV-TEST",
+            output={
+                "lines": [
+                    {
+                        "item_code": "FG-CROISSANT-60",
+                        "shortage_qty": "140",
+                        "fulfillment_status": "SHORTAGE",
+                    }
+                ],
+                "evidence": [{"evidence_no": "EVD-TEST"}],
+            },
+        )
+    ]
+
+    answer = graph._build_deterministic_answer(observations, None)
+
+    assert answer.findings[0].severity == "HIGH"
+    assert answer.findings[0].domain == "ORDER"

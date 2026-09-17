@@ -1,3 +1,7 @@
+-- 会话字符集：MySQL 官方镜像的 entrypoint 在导入初始化文件时不一定使用 utf8mb4 连接，
+-- 如不在此显式声明，文件中的中文会被按 latin-1 解码后存库，形成不可逆的双重编码。
+SET NAMES utf8mb4;
+
 USE maixu_food;
 
 INSERT INTO system_settings (setting_key, setting_value, description) VALUES

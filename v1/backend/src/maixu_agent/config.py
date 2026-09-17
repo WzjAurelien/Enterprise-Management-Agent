@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     llm_model: str = "deepseek-flash"
     llm_input_cost_per_million: Decimal | None = None
     llm_output_cost_per_million: Decimal | None = None
+    # 单次结构化调用的重试次数（传输层断连 + 5xx/429），退避指数增长并带抖动。
+    # 实测：一次调用可能连续多次遇到 SSL EOF，2 次重试不够，默认放宽到 4 次。
+    llm_max_retries: int = 4
     monitor_scan_enabled: bool = False
     monitor_scan_interval_minutes: int = 60
     monitor_scan_lookback_days: int = 1

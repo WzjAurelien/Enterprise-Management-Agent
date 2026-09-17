@@ -1,8 +1,10 @@
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
+from pydantic import ValidationError
 
 from maixu_agent.agent.providers import AgentModelProvider
 from maixu_agent.domain.agent import (
@@ -54,6 +56,7 @@ class InvestigationGraph:
         max_replans: int = 1,
         max_tool_calls: int = 6,
         max_tool_retries: int = 1,
+        max_parallel_tool_calls: int = 4,
     ) -> None:
         self.provider = provider
         self.tools = tools
@@ -61,6 +64,9 @@ class InvestigationGraph:
         self.max_replans = max_replans
         self.max_tool_calls = max_tool_calls
         self.max_tool_retries = max_tool_retries
+        # 一步内最多并行执行的只读查询数。工具层无共享可变状态，可安全并发；
+        # 上限同时限制了单次工具调用总数，避免模型用它绕过 max_tool_calls。
+        self.max_parallel_tool_calls = max_parallel_tool_calls
         self.compiled = self._build()
 
     def _build(self):
@@ -262,6 +268,16 @@ class InvestigationGraph:
                     remaining_calls,
                     feedback=feedback or None,
                 )
+                # 预算不足时截断而不是丢弃：保留能执行的部分，并把截断原因记入反馈
+                requested = decision.requested_calls
+                if len(requested) > remaining_calls:
+                    decision = decision.model_copy(
+                        update={"tool_calls": requested[:remaining_calls]}
+                    )
+                    feedback = [
+                        *feedback,
+                        f"剩余工具调用预算只有 {remaining_calls} 次，已截断多余的并行查询。",
+                    ]
                 self._validate_next_action(
                     decision, state.get("tool_call_signatures", [])
                 )
@@ -282,14 +298,19 @@ class InvestigationGraph:
     ) -> None:
         if decision.action != NextActionType.CALL_TOOL:
             return
-        if not self.tools.supports(str(decision.tool_name)):
-            raise ValueError(f"Tool is not registered: {decision.tool_name}")
-        tool_input = decision.tool_input or {}
-        if self._collect_step_references(tool_input):
-            raise ValueError("Dynamic tool input must contain concrete values")
-        signature = self._tool_call_signature(str(decision.tool_name), tool_input)
-        if signature in existing_signatures:
-            raise ValueError("The same tool and input have already been executed")
+        seen: list[str] = []
+        for call in decision.requested_calls:
+            if not self.tools.supports(call.tool_name):
+                raise ValueError(f"Tool is not registered: {call.tool_name}")
+            if self._collect_step_references(call.tool_input):
+                raise ValueError("Dynamic tool input must contain concrete values")
+            signature = self._tool_call_signature(call.tool_name, call.tool_input)
+            if signature in existing_signatures or signature in seen:
+                raise ValueError(
+                    "The same tool and input have already been executed: "
+                    f"{call.tool_name}"
+                )
+            seen.append(signature)
 
     def _route_next_action(self, state: InvestigationState) -> str:
         action = state["next_action"].action
@@ -302,59 +323,90 @@ class InvestigationGraph:
         return "blocked"
 
     def _execute_selected(self, state: InvestigationState) -> dict[str, Any]:
+        """执行一步内的全部工具调用。
+
+        一步可以包含多个互相独立的只读查询。并行执行把它们压缩进同一次模型往返，
+        显著缩短总耗时（6 次串行决策 → 2~3 次）。工具层是线程安全的：
+        每次调用用 uuid4 生成 invocation_no、无实例可变状态、数据库连接由连接池分配。
+        观测按请求顺序回填，保证同一份输入产生同样的轨迹，便于复现与审计。
+        """
         decision = state["next_action"]
-        tool_name = str(decision.tool_name)
-        tool_input = decision.tool_input or {}
-        call_number = state.get("tool_call_count", 0) + 1
-        normalized_name = re.sub(r"[^a-z0-9]+", "_", tool_name.lower()).strip("_")
-        step_key = f"runtime_{call_number}_{normalized_name}"[:50]
-        step = AgentPlanStep(
-            step_key=step_key,
-            step_type=PlanStepType.QUERY,
-            title=f"动态调用 {tool_name}",
-            description=decision.rationale,
-            depends_on=[
-                observation.step_key
-                for observation in state.get("observations", [])[-1:]
-            ],
-            tool_name=tool_name,
-            tool_input=tool_input,
-            expected_output={},
-        )
-        plan_step_id = self.repository.append_plan_step(state["plan_id"], step)
-        output = None
-        for attempt in range(self.max_tool_retries + 1):
-            try:
-                output = self.tools.execute(
-                    tool_name=tool_name,
-                    mission_id=state["mission"].mission_id,
-                    plan_step_id=plan_step_id,
-                    tool_input=tool_input,
-                )
-                break
-            except ValueError:
-                raise
-            except Exception:
-                if attempt >= self.max_tool_retries:
-                    raise
-        if output is None:
-            raise RuntimeError("Tool execution ended without a result")
-        observation = ToolObservation(
-            step_key=step_key,
-            tool_name=tool_name,
-            invocation_no=str(output["invocation_no"]),
-            output=output,
-        )
-        signature = self._tool_call_signature(tool_name, tool_input)
+        calls = decision.requested_calls
+        if not calls:
+            raise RuntimeError("CALL_TOOL decision contained no executable call")
+
+        base_count = state.get("tool_call_count", 0)
+        selected = state.get("observations", [])[-1:]
+        depends_on = [observation.step_key for observation in selected]
         step_ids = dict(state.get("step_ids", {}))
-        step_ids[step_key] = plan_step_id
+        signatures: list[str] = []
+        prepared: list[tuple[str, dict[str, Any], str, int]] = []
+
+        # 先完成计划步骤落库（串行、快），再并行执行查询
+        for offset, call in enumerate(calls):
+            tool_name = call.tool_name
+            tool_input = call.tool_input or {}
+            call_number = base_count + offset + 1
+            normalized_name = re.sub(r"[^a-z0-9]+", "_", tool_name.lower()).strip("_")
+            step_key = f"runtime_{call_number}_{normalized_name}"[:50]
+            step = AgentPlanStep(
+                step_key=step_key,
+                step_type=PlanStepType.QUERY,
+                title=f"动态调用 {tool_name}",
+                description=decision.rationale,
+                depends_on=depends_on,
+                tool_name=tool_name,
+                tool_input=tool_input,
+                expected_output={},
+            )
+            plan_step_id = self.repository.append_plan_step(state["plan_id"], step)
+            step_ids[step_key] = plan_step_id
+            prepared.append((tool_name, tool_input, step_key, plan_step_id))
+            signatures.append(self._tool_call_signature(tool_name, tool_input))
+
+        def run_one(index: int) -> ToolObservation:
+            tool_name, tool_input, step_key, plan_step_id = prepared[index]
+            output = None
+            for attempt in range(self.max_tool_retries + 1):
+                try:
+                    output = self.tools.execute(
+                        tool_name=tool_name,
+                        mission_id=state["mission"].mission_id,
+                        plan_step_id=plan_step_id,
+                        tool_input=tool_input,
+                    )
+                    break
+                except ValueError:
+                    raise
+                except Exception:
+                    if attempt >= self.max_tool_retries:
+                        raise
+            if output is None:
+                raise RuntimeError("Tool execution ended without a result")
+            return ToolObservation(
+                step_key=step_key,
+                tool_name=tool_name,
+                invocation_no=str(output["invocation_no"]),
+                output=output,
+            )
+
+        if len(prepared) == 1:
+            observations = [run_one(0)]
+        else:
+            with ThreadPoolExecutor(
+                max_workers=min(self.max_parallel_tool_calls, len(prepared)),
+                thread_name_prefix="tool",
+            ) as pool:
+                futures = [pool.submit(run_one, index) for index in range(len(prepared))]
+                observations = [future.result() for future in futures]
+
         return {
-            "observations": [*state.get("observations", []), observation],
+            "observations": [*state.get("observations", []), *observations],
             "tool_call_signatures": [
                 *state.get("tool_call_signatures", []),
-                signature,
+                *signatures,
             ],
-            "tool_call_count": call_number,
+            "tool_call_count": base_count + len(prepared),
             "step_ids": step_ids,
             "selection_feedback": [],
         }
@@ -413,29 +465,36 @@ class InvestigationGraph:
         return "blocked"
 
     def _synthesize(self, state: InvestigationState) -> dict[str, Any]:
-        model_draft = self.provider.synthesize(
-            state["mission"],
-            state["goal_spec"],
-            state["plan"],
-            state["observations"],
-            state["validation"],
-        )
-        evidence_numbers = {
-            str(evidence["evidence_no"])
-            for observation in state["observations"]
-            for evidence in observation.output.get("evidence", [])
-        }
-        if not model_draft.findings:
-            raise ValueError(
-                "Grounded answer must contain at least one evidence-backed finding"
+        # 模型草稿在这里的唯一作用是提供逐条建议与待确认问题：事实描述、领域和严重度
+        # 都由执行器根据工具结果生成。因此草稿校验失败时不应让整次调查失败——
+        # 那样会连同已经完成的工具调用和证据一起丢掉。此时退化为纯确定性交付物。
+        try:
+            model_draft = self.provider.synthesize(
+                state["mission"],
+                state["goal_spec"],
+                state["plan"],
+                state["observations"],
+                state["validation"],
             )
-        for finding in model_draft.findings:
-            unknown = set(finding.evidence_numbers) - evidence_numbers
-            if unknown:
+        except ValidationError:
+            model_draft = None
+        if model_draft is not None:
+            evidence_numbers = {
+                str(evidence["evidence_no"])
+                for observation in state["observations"]
+                for evidence in observation.output.get("evidence", [])
+            }
+            if not model_draft.findings:
                 raise ValueError(
-                    "Grounded answer cited unknown evidence: "
-                    f"{', '.join(sorted(unknown))}"
+                    "Grounded answer must contain at least one evidence-backed finding"
                 )
+            for finding in model_draft.findings:
+                unknown = set(finding.evidence_numbers) - evidence_numbers
+                if unknown:
+                    raise ValueError(
+                        "Grounded answer cited unknown evidence: "
+                        f"{', '.join(sorted(unknown))}"
+                    )
         return {
             "answer": self._build_deterministic_answer(
                 state["observations"], model_draft
@@ -445,11 +504,12 @@ class InvestigationGraph:
     def _build_deterministic_answer(
         self,
         observations: list[ToolObservation],
-        model_draft: GroundedAnswer,
+        model_draft: GroundedAnswer | None,
     ) -> GroundedAnswer:
+        draft_findings = model_draft.findings if model_draft else []
         recommendations = {
             evidence_no: finding.recommended_action
-            for finding in model_draft.findings
+            for finding in draft_findings
             for evidence_no in finding.evidence_numbers
         }
         findings: list[GroundedFinding] = []
@@ -471,7 +531,10 @@ class InvestigationGraph:
                 findings.append(
                     GroundedFinding(
                         domain=domain,
-                        severity=str(record.get("severity", "INFO")),
+                        severity=str(
+                            record.get("severity")
+                            or self._tool_severity(record.get("fulfillment_status"))
+                        ),
                         statement=self._record_statement(
                             observation.tool_name, record
                         ),
@@ -490,10 +553,19 @@ class InvestigationGraph:
         )
         return GroundedAnswer(
             summary=summary,
-            findings=findings,
-            data_gaps=model_draft.data_gaps,
-            next_questions=model_draft.next_questions,
+            findings=findings[:20],
+            data_gaps=model_draft.data_gaps if model_draft else [],
+            next_questions=model_draft.next_questions if model_draft else [],
         )
+
+    def _tool_severity(self, fulfillment_status: Any) -> str:
+        """没有显式 severity 的记录（如订单行）按履约状态推断严重度。"""
+        status = str(fulfillment_status or "").strip().upper()
+        if status == "SHORTAGE":
+            return "HIGH"
+        if status in {"PARTIAL", "AT_RISK"}:
+            return "MEDIUM"
+        return "INFO"
 
     def _record_statement(self, tool_name: str, record: dict[str, Any]) -> str:
         if record.get("title") and record.get("description"):

@@ -28,3 +28,18 @@ htmlcov/
 # Editors
 .vscode/
 .idea/
+
+# Frontend
+node_modules/
+**/node_modules/
+frontend/dist/
+v1/frontend/dist/
+.npm-cache/
+vite.config.ts.timestamp-*
+
+# 本地诊断产物：截图、无头浏览器临时配置、临时脚本，不进入版本库
+.shots/
+.tmp/
+
+# TypeScript 增量编译缓存
+*.tsbuildinfo

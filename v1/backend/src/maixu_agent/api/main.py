@@ -237,7 +237,6 @@ def prepare_assistant_turn(
             raise HTTPException(status_code=404, detail="Conversation session not found")
     else:
         session = conversation_repository.create(payload.question[:255])
-    turn_no = conversation_repository.start_turn(session.session_id, payload.question)
     mission = MissionRepository(get_engine()).create(
         MissionCreate(
             source_type="USER",
@@ -275,6 +274,11 @@ def prepare_assistant_turn(
             ],
             priority="MEDIUM",
         )
+    )
+    # 任务先落库，再把 mission_id 一并写进本轮 USER 消息：
+    # 这样即使调查失败、ASSISTANT 消息永远不会写入，会话仍能反查到任务并展示失败原因。
+    turn_no = conversation_repository.start_turn(
+        session.session_id, payload.question, mission_id=mission.mission_id
     )
     return session, turn_no, mission
 

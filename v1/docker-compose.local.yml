@@ -1,0 +1,13 @@
+# 本机联调用覆盖文件：镜像源不稳定时改用本机已有的 MySQL 8.0。
+#
+# 目标版本仍是 8.4 LTS（见 v1/README.md 与 docs/solution.md）；
+# 8.0 与 8.4 在本项目用到的能力上一致（utf8mb4_0900_ai_ci、CHECK 约束、
+# JSON 类型、窗口函数），因此可以完成前后端联调与冒烟验收。
+# 需要严格对齐 8.4 时：docker compose up -d mysql（不带本文件）。
+#
+# 用法：
+#   docker compose -f docker-compose.yml -f docker-compose.local.yml up -d mysql
+
+services:
+  mysql:
+    image: mysql:8.0
