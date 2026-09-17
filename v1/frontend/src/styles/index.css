@@ -114,6 +114,88 @@
   .divide-line {
     @apply divide-y divide-line;
   }
+
+  /*
+   * 纯 CSS 入场动效基座，取代 framer-motion。
+   *
+   * 为什么换成 CSS：这些动效全是简单的淡入 + 位移，CSS 交给合成器处理，
+   * 不进 JS 主线程；framer-motion 占 40KB gzip，且 motion 组件每次渲染都要
+   * 生成内联样式。逐个入场的延迟用 nth-child 规则表达，无需内联样式与 JS 计算。
+   */
+  .anim-rise {
+    animation: rise 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation-delay: var(--d, 0ms);
+  }
+
+  .anim-fade {
+    animation: fade 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation-delay: var(--d, 0ms);
+  }
+
+  /* 右侧抽屉滑入 */
+  .anim-slide-in-right {
+    animation: slide-in-right 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  /* 弹层：淡入 + 轻微上浮 */
+  .anim-pop {
+    animation: pop 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  /*
+   * 列表逐个入场：延迟由位置决定，超过 6 项后固定在 240ms，
+   * 避免长列表尾部等太久才出现。
+   */
+  .stagger-list > * {
+    animation: rise 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .stagger-list > *:nth-child(1) { animation-delay: 0ms; }
+  .stagger-list > *:nth-child(2) { animation-delay: 40ms; }
+  .stagger-list > *:nth-child(3) { animation-delay: 80ms; }
+  .stagger-list > *:nth-child(4) { animation-delay: 120ms; }
+  .stagger-list > *:nth-child(5) { animation-delay: 160ms; }
+  .stagger-list > *:nth-child(6) { animation-delay: 200ms; }
+  .stagger-list > *:nth-child(n + 7) { animation-delay: 240ms; }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes slide-in-right {
+  from {
+    transform: translate3d(100%, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.995);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
 }
 
 @layer utilities {

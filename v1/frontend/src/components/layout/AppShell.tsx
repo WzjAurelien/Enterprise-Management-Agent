@@ -1,4 +1,3 @@
-import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 
@@ -6,7 +5,6 @@ import { probeBackend } from "@/api/channel";
 import { api, resetDemoData, switchChannel } from "@/api/client";
 import type { DemoAdvanceResult, DemoSandboxState } from "@/api/types";
 import { useChannel } from "@/hooks/useChannel";
-import { EASE } from "@/components/ui/Motion";
 import { PageErrorBoundary } from "./PageErrorBoundary";
 
 const NAV = [
@@ -55,15 +53,8 @@ export default function AppShell() {
           </div>
         </div>
 
-        <AnimatePresence>
-          {menuOpen ? (
-            <motion.nav
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: "auto" }}
-              exit={{ opacity: 0, height: 0 }}
-              transition={{ duration: 0.2, ease: EASE }}
-              className="overflow-hidden border-t border-line bg-surface md:hidden"
-            >
+        {menuOpen ? (
+          <nav className="anim-fade border-t border-line bg-surface md:hidden">
               <div className="flex flex-col px-4 py-2">
                 {NAV.map((item) => (
                   <NavLink
@@ -79,37 +70,28 @@ export default function AppShell() {
                     {item.label}
                   </NavLink>
                 ))}
-              </div>
-            </motion.nav>
-          ) : null}
-        </AnimatePresence>
+            </div>
+          </nav>
+        ) : null}
       </header>
 
       <main className="mx-auto max-w-[86rem] px-4 py-7 sm:px-6">
         {/*
-          刻意不用 AnimatePresence mode="wait"：
-          它的语义是"旧页面退出动画结束后"才挂载新页面。一旦退出动画没有正常回调
-          （framer-motion 的 exit 在本项目里已经出现过"淡到 0 却不卸载"的问题），
-          新页面就永远不会挂载 —— 表现为切换导航后整页空白、必须刷新才能看到。
-          现在只做入场淡入：页面立即挂载；最坏情况是没有动画，但不会空白。
+          只做入场淡入，页面立即挂载。
+          这里刻意不用 AnimatePresence mode="wait"：它要求"旧页面的退出动画结束"才挂载
+          新页面，一旦退出回调丢失，新页面就永不挂载 —— 表现为切换导航后整页空白。
+          现在即使动画失效，最坏也只是没有淡入效果，不会空白。
         */}
-        <motion.div
-          key={location.pathname}
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: 0.16, ease: EASE }}
-        >
+        <div key={location.pathname} className="anim-fade">
           <PageErrorBoundary resetKey={location.pathname}>
             <Outlet />
           </PageErrorBoundary>
-        </motion.div>
+        </div>
       </main>
 
-      <AnimatePresence>
-        {showChannelDialog ? (
-          <ChannelDialog channel={channel} onClose={() => setShowChannelDialog(false)} />
-        ) : null}
-      </AnimatePresence>
+      {showChannelDialog ? (
+        <ChannelDialog channel={channel} onClose={() => setShowChannelDialog(false)} />
+      ) : null}
     </div>
   );
 }
@@ -231,20 +213,12 @@ function ChannelDialog({
   };
 
   return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.16 }}
-      className="fixed inset-0 z-40 flex items-center justify-center bg-ink/20 px-4"
+    <div
+      className="anim-fade fixed inset-0 z-40 flex items-center justify-center bg-ink/20 px-4"
       onClick={onClose}
     >
-      <motion.div
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={{ opacity: 0, y: 4 }}
-        transition={{ duration: 0.2, ease: EASE }}
-        className="panel max-h-[90vh] w-full max-w-lg overflow-y-auto p-6 shadow-sm"
+      <div
+        className="panel anim-pop max-h-[90vh] w-full max-w-lg overflow-y-auto p-6 shadow-sm"
         onClick={(event) => event.stopPropagation()}
       >
         <h3 className="text-base font-semibold text-ink">数据来源</h3>
@@ -352,8 +326,8 @@ function ChannelDialog({
             关闭
           </button>
         </div>
-      </motion.div>
-    </motion.div>
+      </div>
+    </div>
   );
 }
 

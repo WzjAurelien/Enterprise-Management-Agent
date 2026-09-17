@@ -1,8 +1,6 @@
-import { AnimatePresence, motion } from "framer-motion";
 import { useMemo, useState } from "react";
 
 import type { TimelineEvent } from "@/api/types";
-import { EASE } from "@/components/ui/Motion";
 import { EmptyState, ToneChip } from "@/components/ui/Card";
 import {
   EVENT_TYPE_LABEL,
@@ -103,34 +101,24 @@ export function TimelineStream({
   return (
     <div className="relative">
       <div className="absolute bottom-2 left-[9px] top-2 w-px bg-gradient-to-b from-white/5 via-white/12 to-white/5" />
-      <div className="space-y-6">
-        {groups.map((group, groupIndex) => (
-          <motion.div
+      <div className="stagger-list space-y-6">
+        {groups.map((group) => (
+          <div
             key={group.label}
-            initial={{ opacity: 0, y: 14 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5, ease: EASE, delay: Math.min(groupIndex * 0.05, 0.35) }}
           >
             <div className="mb-2.5 flex items-center gap-2 pl-7">
               <span className="label">{group.label}</span>
               <span className="h-px flex-1 bg-canvas-alt" />
               <span className="num text-2xs text-faint">{group.events.length}</span>
             </div>
-            <div className="space-y-2">
-              {group.events.map((event, index) => {
+            <div className="stagger-list space-y-2">
+              {group.events.map((event) => {
                 const tone = eventTone(event);
                 const isOpen = expanded === event.event_id;
                 const details = renderDetails(event, onOpenEvidence);
                 return (
-                  <motion.div
+                  <div
                     key={event.event_id}
-                    initial={{ opacity: 0, x: -8 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{
-                      duration: 0.42,
-                      ease: EASE,
-                      delay: Math.min(groupIndex * 0.05 + index * 0.02, 0.4),
-                    }}
                     className="relative pl-7"
                   >
                     <span
@@ -171,25 +159,19 @@ export function TimelineStream({
                           ) : null}
                         </span>
                       </button>
-                      <AnimatePresence initial={false}>
-                        {isOpen && details ? (
-                          <motion.div
-                            initial={{ height: 0, opacity: 0 }}
-                            animate={{ height: "auto", opacity: 1 }}
-                            exit={{ height: 0, opacity: 0 }}
-                            transition={{ duration: 0.32, ease: EASE }}
+                                              {isOpen && details ? (
+                          <div
                             className="overflow-hidden"
                           >
                             <div className="border-t border-line px-3.5 py-3">{details}</div>
-                          </motion.div>
+                          </div>
                         ) : null}
-                      </AnimatePresence>
-                    </div>
-                  </motion.div>
+                                  </div>
+                  </div>
                 );
               })}
             </div>
-          </motion.div>
+          </div>
         ))}
       </div>
     </div>

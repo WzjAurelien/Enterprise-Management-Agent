@@ -37,12 +37,29 @@ export default defineConfig({
     },
   },
   build: {
-    chunkSizeWarningLimit: 1600,
+    target: "es2020",
+    cssCodeSplit: true,
+    reportCompressedSize: true,
     rollupOptions: {
       output: {
-        // 极简风格下不再使用三维场景，只保留动效库的独立分包
-        manualChunks: {
-          motion: ["framer-motion"],
+        /**
+         * 把框架代码单独分包：
+         * - 与业务代码分离后，改业务不会让框架包失效，浏览器缓存命中率更高；
+         * - 首屏可与页面分片并行下载。
+         * 不 manualChunks 拆 lucide 图标：它是一个大的统一入口，
+         * 单独拆出来反而会形成一个更大的分片。
+         */
+        manualChunks(id) {
+          if (id.includes("node_modules")) {
+            if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) {
+              return "react";
+            }
+            if (id.includes("react-router")) {
+              return "router";
+            }
+            return "vendor";
+          }
+          return undefined;
         },
       },
     },

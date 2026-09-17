@@ -1,4 +1,3 @@
-import { motion } from "framer-motion";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
@@ -11,7 +10,7 @@ import type {
 import { useChannel } from "@/hooks/useChannel";
 import { useMissionPoll, type ActiveMission } from "@/hooks/useMissionPoll";
 import { useMissionResume } from "@/hooks/useMissionResume";
-import { EASE, LiveDot } from "@/components/ui/Motion";
+import { LiveDot } from "@/components/ui/Motion";
 import { EmptyState, LoadingRows, Panel, StatusChip, ToneChip } from "@/components/ui/Card";
 import { EvidenceDrawer } from "@/components/mission/EvidenceDrawer";
 import { MissionProcessDrawer } from "@/components/mission/MissionProcessDrawer";
@@ -570,7 +569,7 @@ export default function AssistantPage() {
                     暂无符合条件的任务。切换筛选条件，或直接在右侧提出经营问题。
                   </p>
                 ) : (
-                  <ul className="space-y-1.5">
+                  <ul className="stagger-list space-y-1.5">
                     {allMissions.map((item) => {
                       return (
                         <li key={item.mission_no}>
@@ -670,7 +669,7 @@ export default function AssistantPage() {
               {messages.length === 0 && !hasMission ? (
                 <WelcomePanel onPick={(question) => void submit(question)} />
               ) : (
-                <div className="space-y-5">
+                <div className="stagger-list space-y-5">
                   {messages
                     .filter(
                       (message) =>
@@ -814,10 +813,7 @@ export default function AssistantPage() {
 
 function WelcomePanel({ onPick }: { onPick: (question: string) => void }) {
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 16 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.6, ease: EASE }}
+    <div
       className="mx-auto max-w-3xl"
     >
       <Panel className="overflow-hidden">
@@ -827,21 +823,18 @@ function WelcomePanel({ onPick }: { onPick: (question: string) => void }) {
         <p className="mt-2 text-sm leading-relaxed text-muted">
           选择一个常见问题，或在下方直接提问。
         </p>
-        <div className="mt-5 grid gap-2 sm:grid-cols-2">
-          {SUGGESTIONS.map((suggestion, index) => (
-            <motion.button
+        <div className="stagger-list mt-5 grid gap-2 sm:grid-cols-2">
+          {SUGGESTIONS.map((suggestion) => (
+            <button
               key={suggestion}
               type="button"
               onClick={() => onPick(suggestion)}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.44, ease: EASE, delay: 0.1 + index * 0.05 }}
               className="group rounded-xl border border-line bg-surface-sunken px-4 py-3.5 text-left transition-colors duration-200 hover:border-accent-line hover:bg-accent-soft"
             >
               <span className="block text-sm leading-relaxed text-ink-soft group-hover:text-ink">
                 {suggestion}
               </span>
-            </motion.button>
+            </button>
           ))}
         </div>
       </Panel>
@@ -849,7 +842,7 @@ function WelcomePanel({ onPick }: { onPick: (question: string) => void }) {
       <p className="mt-4 px-1 text-sm leading-relaxed text-muted">
         当前只查询企业数据；涉及库存、客户或排产变更时，需要负责人确认。
       </p>
-    </motion.div>
+    </div>
   );
 }
 
@@ -872,10 +865,7 @@ function ChatBubble({
 }) {
   const isUser = role.toUpperCase() === "USER";
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 14 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.46, ease: EASE }}
+    <div
       className={`flex gap-3 ${isUser ? "flex-row-reverse" : ""}`}
     >
       <span
@@ -928,7 +918,7 @@ function ChatBubble({
           ) : null}
         </div>
       </div>
-    </motion.div>
+    </div>
   );
 }
 
@@ -985,10 +975,7 @@ function MissionStatusCard({
   );
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 16 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.5, ease: EASE }}
+    <div
       className="border-y border-line py-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1222,7 +1209,7 @@ function MissionStatusCard({
           任务已结束，但该运行没有返回结构化结果。可读取时间线确认失败原因，或重新运行调查。
         </p>
       )}
-    </motion.div>
+    </div>
   );
 }
 
@@ -1244,11 +1231,7 @@ function MissionDetailDrawer({
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-40 flex justify-end bg-canvas/65" onClick={onClose}>
-      <motion.aside
-        initial={{ x: 48, opacity: 0 }}
-        animate={{ x: 0, opacity: 1 }}
-        exit={{ x: 48, opacity: 0 }}
-        transition={{ duration: 0.3, ease: EASE }}
+      <aside
         onClick={(event) => event.stopPropagation()}
         className="flex h-full w-full max-w-2xl flex-col border-l border-line bg-canvas shadow-2xl"
       >
@@ -1272,7 +1255,7 @@ function MissionDetailDrawer({
             <div className="p-5"><EmptyState title="暂无任务" description="提交经营问题后可查看完整任务详情。" /></div>
           )}
         </div>
-      </motion.aside>
+      </aside>
     </div>
   );
 }

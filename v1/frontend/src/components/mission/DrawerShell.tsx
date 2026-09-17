@@ -1,16 +1,13 @@
-import { motion } from "framer-motion";
 import { useEffect, type ReactNode } from "react";
 
-import { EASE } from "@/components/ui/Motion";
 
 /**
  * 右侧抽屉外壳。过程抽屉与证据抽屉共用，避免两处各写一遍遮罩与关闭逻辑。
  *
- * 这里刻意不用 `motion.div` 做遮罩的淡出：
- * 真实现象是关闭后遮罩的 opacity 已为 0，但元素仍留在 DOM 中且
- * `pointer-events: auto`，于是整页被一层看不见的膜挡住，列表和按钮全部点不动。
- * 现在改为「随开关直接挂载/卸载遮罩」，配合外层 AnimatePresence 做抽屉本体的滑出；
- * 遮罩卸载后一定不存在，任何宽度、任何浏览器都不会残留点击拦截层。
+ * 抽屜本体用纯 CSS 动画滑入（.anim-slide-in-right），遮罩随开关直接挂载/卸载。
+ * 刻意不给遮罩做淡出动画：真实现象是关闭后遮罩 opacity 已为 0 却仍留在 DOM 中、
+ * pointer-events 仍为 auto，整页被一层看不见的膜挡住，列表和按钮全部点不动。
+ * 直接卸载后一定不存在，任何宽度都不会残留点击拦截层。
  */
 export function DrawerShell({
   open,
@@ -46,16 +43,12 @@ export function DrawerShell({
         onClick={onClose}
         className="absolute inset-0 h-full w-full cursor-default bg-ink/20"
       />
-      <motion.aside
-        initial={{ x: "100%" }}
-        animate={{ x: 0 }}
-        transition={{ duration: 0.28, ease: EASE }}
-        className={`absolute inset-y-0 right-0 flex w-full ${widthClass} flex-col border-l border-line bg-surface`}
+      <aside
+        className={`anim-slide-in-right absolute inset-y-0 right-0 flex w-full ${widthClass} flex-col border-l border-line bg-surface`}
       >
         {children}
-      </motion.aside>
+      </aside>
     </div>
   );
 }
 
-/** 需要动画出场的抽屉由调用方用 AnimatePresence 包裹 DrawerShell */

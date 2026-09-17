@@ -1,11 +1,9 @@
-import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useState } from "react";
 
 import type {
   AgentInvestigationResult,
   MissionTimelineResponse,
 } from "@/api/types";
-import { EASE } from "@/components/ui/Motion";
 import { EmptyState, LoadingRows, ToneChip } from "@/components/ui/Card";
 import { TimelineStream } from "./TimelineStream";
 import {
@@ -67,10 +65,8 @@ export function MissionInspector({
             >
               {item.label}
               {active ? (
-                <motion.span
-                  layoutId="inspector-tab"
-                  className="absolute inset-x-2 -bottom-[1px] h-[2px] rounded-full bg-accent"
-                  transition={{ duration: 0.36, ease: EASE }}
+                <span
+                      className="absolute inset-x-2 -bottom-[1px] h-[2px] rounded-full bg-accent"
                 />
               ) : null}
             </button>
@@ -79,13 +75,8 @@ export function MissionInspector({
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
-        <AnimatePresence mode="wait">
-          <motion.div
+                  <div
             key={tab}
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.28, ease: EASE }}
           >
             {tab === "timeline" ? (
               <TimelineStream
@@ -114,8 +105,7 @@ export function MissionInspector({
             ) : (
               <RiskView result={result} />
             )}
-          </motion.div>
-        </AnimatePresence>
+          </div>
       </div>
     </div>
   );
@@ -201,11 +191,8 @@ function PlanView({ result }: { result: AgentInvestigationResult }) {
 
       <div className="space-y-2">
         {plan.steps.map((step, index) => (
-          <motion.div
+          <div
             key={step.step_key}
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.4, ease: EASE, delay: Math.min(index * 0.04, 0.3) }}
             className="rounded-xl border border-line bg-surface-sunken p-3.5"
           >
             <div className="flex items-start justify-between gap-3">
@@ -237,7 +224,7 @@ function PlanView({ result }: { result: AgentInvestigationResult }) {
                 </span>
               )}
             </div>
-          </motion.div>
+          </div>
         ))}
       </div>
 
@@ -267,10 +254,7 @@ function FindingsView({
           </span>
         </div>
         <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-canvas-alt">
-          <motion.div
-            initial={{ width: 0 }}
-            animate={{ width: `${validation.evidence_coverage * 100}%` }}
-            transition={{ duration: 1, ease: EASE }}
+          <div
             className="h-full rounded-full bg-gradient-to-r from-accent to-signal-ok"
           />
         </div>
@@ -298,11 +282,8 @@ function FindingsView({
         {answer.findings.map((finding, index) => {
           const presentation = presentFinding(finding, result.observations);
           return (
-            <motion.div
+            <div
               key={`${finding.domain}-${index}`}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.4, ease: EASE, delay: Math.min(index * 0.05, 0.3) }}
               className="rounded-xl border border-line bg-surface-sunken p-4"
             >
               <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -332,7 +313,7 @@ function FindingsView({
                 <span className="font-semibold text-ink">建议：</span>
                 {finding.recommended_action}
               </p>
-            </motion.div>
+            </div>
           );
         })}
       </div>
@@ -543,7 +524,7 @@ function RiskView({ result }: { result: AgentInvestigationResult }) {
   }
   return (
     <div className="space-y-3">
-      {result.risk_assessments.map((assessment, index) => {
+      {result.risk_assessments.map((assessment) => {
         const meta = RISK_META[assessment.risk_level];
         const factors = [
           { label: "金额影响", value: Number(assessment.financial_impact_score) },
@@ -552,11 +533,8 @@ function RiskView({ result }: { result: AgentInvestigationResult }) {
           { label: "数据置信度", value: Number(assessment.data_confidence) },
         ];
         return (
-          <motion.div
+          <div
             key={assessment.solution_key}
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.42, ease: EASE, delay: Math.min(index * 0.06, 0.3) }}
             className="rounded-xl border border-line bg-surface-sunken p-4"
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -581,10 +559,7 @@ function RiskView({ result }: { result: AgentInvestigationResult }) {
                     <span className="num">{formatDecimal(factor.value)}</span>
                   </div>
                   <div className="h-1 w-full overflow-hidden rounded-full bg-canvas-alt">
-                    <motion.div
-                      initial={{ width: 0 }}
-                      animate={{ width: `${Math.min(factor.value, 1) * 100}%` }}
-                      transition={{ duration: 0.8, ease: EASE, delay: 0.1 + index * 0.05 }}
+                    <div
                       className={`h-full rounded-full ${
                         factor.value > 0.6
                           ? "bg-signal-danger/80"
@@ -612,7 +587,7 @@ function RiskView({ result }: { result: AgentInvestigationResult }) {
                 </span>
               ))}
             </div>
-          </motion.div>
+          </div>
         );
       })}
 

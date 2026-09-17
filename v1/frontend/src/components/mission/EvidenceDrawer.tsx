@@ -1,10 +1,8 @@
-import { motion } from "framer-motion";
 import { useEffect, useMemo, useState } from "react";
 
 import { api } from "@/api/client";
 import type { EvidenceView } from "@/api/types";
 import { EmptyState, LoadingRows, ToneChip } from "@/components/ui/Card";
-import { EASE } from "@/components/ui/Motion";
 import { DrawerShell } from "./DrawerShell";
 import { TOOL_LABEL, formatDateTime, formatDecimal, formatNumber } from "@/lib/format";
 import { useAsyncData } from "@/hooks/useChannel";
@@ -152,13 +150,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 
 function EvidenceDetail({ item }: { item: EvidenceView }) {
   return (
-    <motion.div
-      key={item.evidence_no}
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4, ease: EASE }}
-      className="space-y-5"
-    >
+    <div key={item.evidence_no} className="anim-rise space-y-5">
       <div>
         <div className="flex flex-wrap items-center gap-2">
           <span className="num text-sm text-accent">{item.evidence_no}</span>
@@ -188,6 +180,6 @@ function EvidenceDetail({ item }: { item: EvidenceView }) {
           证据载荷与哈希同时写入审计链，用于事后复盘与防篡改校验。
         </p>
       </div>
-    </motion.div>
+    </div>
   );
 }

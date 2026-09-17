@@ -1,66 +1,52 @@
-import { motion, type HTMLMotionProps } from "framer-motion";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 
-/** 全站统一动效常量：丝滑、克制、有层级感。 */
+/**
+ * 动效基座：全部用纯 CSS 实现，不再依赖 framer-motion。
+ *
+ * 为什么换掉 framer-motion：
+ * - 它占 40KB gzip，而这里需要的只是淡入与位移；
+ * - motion 组件每次渲染都要生成内联样式，动画又在 JS 主线程驱动；
+ * - CSS 动画交给合成器处理，不阻塞主线程，列表较多时更稳。
+ *
+ * 逐个入场的延迟用 CSS 的 nth-child 规则实现（见 index.css 的 .stagger-list），
+ * 既不写内联样式，也不需要在 JS 里给每一项算延迟。
+ */
+
+/** 统一缓动，与 CSS 里的 cubic-bezier 保持一致 */
 export const EASE = [0.22, 1, 0.36, 1] as const;
 
-export const fadeRise = {
-  initial: { opacity: 0, y: 18 },
-  animate: { opacity: 1, y: 0 },
-  transition: { duration: 0.62, ease: EASE },
-} as const;
-
-export const fadeIn = {
-  initial: { opacity: 0 },
-  animate: { opacity: 1 },
-  transition: { duration: 0.5, ease: EASE },
-} as const;
-
-/** 列表逐项进场：容器负责 stagger，子项负责自身位移。 */
+/** 列表容器：子项按 DOM 顺序依次入场（延迟由 .stagger-list 的 nth-child 决定） */
 export function StaggerGroup({
   children,
-  className,
-  delay = 0,
-  step = 0.06,
-  ...rest
+  className = "",
 }: {
   children: ReactNode;
   className?: string;
+  /** 兼容旧签名，已由 CSS 接管，不再使用 */
   delay?: number;
   step?: number;
-} & HTMLMotionProps<"div">) {
-  return (
-    <motion.div
-      className={className}
-      initial="hidden"
-      animate="visible"
-      variants={{
-        hidden: {},
-        visible: { transition: { staggerChildren: step, delayChildren: delay } },
-      }}
-      {...rest}
-    >
-      {children}
-    </motion.div>
-  );
+}) {
+  return <div className={`stagger-list ${className}`}>{children}</div>;
 }
 
+/** 列表项：入场动效由 .stagger-list > * 的规则提供 */
 export function StaggerItem({
   children,
-  className,
-  ...rest
-}: { children: ReactNode; className?: string } & HTMLMotionProps<"div">) {
+  className = "",
+  delay,
+}: {
+  children: ReactNode;
+  className?: string;
+  /** 手动指定延迟（毫秒）；不传则由 nth-child 规则决定 */
+  delay?: number;
+}) {
   return (
-    <motion.div
+    <div
       className={className}
-      variants={{
-        hidden: { opacity: 0, y: 16 },
-        visible: { opacity: 1, y: 0, transition: { duration: 0.6, ease: EASE } },
-      }}
-      {...rest}
+      style={delay !== undefined ? ({ "--d": `${delay}ms` } as CSSProperties) : undefined}
     >
       {children}
-    </motion.div>
+    </div>
   );
 }
 
@@ -70,13 +56,12 @@ function easeOutCubic(t: number): number {
 
 /**
  * 数字滚动：用 requestAnimationFrame 直接更新文本节点，
- * 避免每帧 setState 造成的渲染压力。挂载即开始计数，
- * 不依赖 IntersectionObserver（首屏指标与截图场景都能得到最终值）。
+ * 避免每帧 setState 造成的渲染压力。
  */
 export function CountUp({
   value,
   className,
-  duration = 1.1,
+  duration = 0.9,
   decimals,
 }: {
   value: number | string;

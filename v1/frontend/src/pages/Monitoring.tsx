@@ -1,11 +1,9 @@
-import { motion } from "framer-motion";
 import { useState } from "react";
 
 import { api } from "@/api/client";
 import { MissionProcessDrawer } from "@/components/mission/MissionProcessDrawer";
 import type { MonitoringRunResult } from "@/api/types";
 import { useAsyncData, useChannel } from "@/hooks/useChannel";
-import { EASE } from "@/components/ui/Motion";
 import {
   EmptyState,
   KeyValue,
@@ -99,10 +97,7 @@ export default function MonitoringPage() {
       ) : null}
 
       {lastRun ? (
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5, ease: EASE }}
+        <div
           className="rounded-2xl border border-accent-line/25 bg-accent/[0.06] px-5 py-4"
         >
           <div className="flex flex-wrap items-center gap-3">
@@ -132,7 +127,7 @@ export default function MonitoringPage() {
             SKIPPED_NO_ANOMALIES 表示 SQL 未发现异常；SKIPPED_UNCHANGED 表示异常集合与上次相同，
             因此跳过模型调用——这正是控制成本的关键机制。
           </p>
-        </motion.div>
+        </div>
       ) : null}
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]">
@@ -256,19 +251,16 @@ export default function MonitoringPage() {
                     <th className="px-5 py-3 font-normal"></th>
                   </tr>
                 </thead>
-                <tbody>
-                  {runs.data.map((record, index) => {
+                <tbody className="stagger-list">
+                  {runs.data.map((record) => {
                     const meta = MONITORING_STATUS_LABEL[record.status];
                     const duration =
                       record.completed_at && record.started_at
                         ? Date.parse(record.completed_at) - Date.parse(record.started_at)
                         : null;
                     return (
-                      <motion.tr
+                      <tr
                         key={record.monitoring_run_id}
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        transition={{ duration: 0.36, ease: EASE, delay: index * 0.03 }}
                         onClick={() => record.mission_no && setProcessMissionNo(record.mission_no)}
                         className={`border-t border-line transition-colors hover:bg-canvas-alt ${
                           record.mission_no ? "cursor-pointer" : ""
@@ -302,7 +294,7 @@ export default function MonitoringPage() {
                             <span className="text-xs text-faint">未触发</span>
                           )}
                         </td>
-                      </motion.tr>
+                      </tr>
                     );
                   })}
                 </tbody>
@@ -360,13 +352,10 @@ export default function MonitoringPage() {
                   <th className="px-5 py-3 font-normal">开始时间</th>
                 </tr>
               </thead>
-              <tbody>
-                {usage.data.recent_runs.map((run, index) => (
-                  <motion.tr
+              <tbody className="stagger-list">
+                {usage.data.recent_runs.map((run) => (
+                  <tr
                     key={run.agent_run_id}
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    transition={{ duration: 0.36, ease: EASE, delay: index * 0.02 }}
                     className="border-t border-line transition-colors hover:bg-canvas-alt"
                   >
                     <td className="px-5 py-3">
@@ -396,7 +385,7 @@ export default function MonitoringPage() {
                     <td className="num px-5 py-3 text-xs text-muted">
                       {formatDateTime(run.started_at)}
                     </td>
-                  </motion.tr>
+                  </tr>
                 ))}
               </tbody>
             </table>
@@ -439,9 +428,8 @@ function ToggleRow({
           checked ? "border-accent-line/50 bg-accent/25" : "border-line bg-canvas-alt"
         }`}
       >
-        <motion.span
-          layout
-          transition={{ duration: 0.32, ease: EASE }}
+        <span
+         
           className={`absolute top-[3px] h-[18px] w-[18px] rounded-full ${
             checked ? "left-[24px] bg-accent" : "left-[3px] bg-faint"
           }`}

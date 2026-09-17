@@ -92,7 +92,7 @@ export default function HomePage() {
           />
         </Panel>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="stagger-list grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <KpiCard
             label="等你批准"
             value={counts.ACTION_PENDING ?? 0}
@@ -144,7 +144,7 @@ export default function HomePage() {
               }
             />
           ) : (
-            <ul className="space-y-2">
+            <ul className="stagger-list space-y-2">
               {needsAction.map((mission) => (
                 <WorkItem
                   key={mission.mission_no}
@@ -173,7 +173,7 @@ export default function HomePage() {
           ) : recent.length === 0 ? (
             <p className="px-1 py-2 text-xs text-muted">暂无已完成的任务。</p>
           ) : (
-            <ul className="space-y-2">
+            <ul className="stagger-list space-y-2">
               {recent.slice(0, 5).map((mission) => (
                 <WorkItem
                   key={mission.mission_no}
