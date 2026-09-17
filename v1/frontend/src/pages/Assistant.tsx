@@ -45,9 +45,14 @@ export default function AssistantPage() {
   const [nextCursor, setNextCursor] = useState<number | null>(null);
   const [monitorMissions, setMonitorMissions] = useState<MissionRead[]>([]);
   const [monitorLoading, setMonitorLoading] = useState(true);
-  const [sidebarSection, setSidebarSection] = useState<"conversations" | "monitoring">(
-    "conversations",
-  );
+  // 任务中心已收敛到助手页：这里直接列全部任务，客户不必理解"任务"这层抽象。
+  const [allMissions, setAllMissions] = useState<MissionRead[]>([]);
+  const [allMissionsLoading, setAllMissionsLoading] = useState(true);
+  const [missionsCursor, setMissionsCursor] = useState<number | null>(null);
+  const [missionsStatus, setMissionsStatus] = useState<string>("");
+  const [sidebarSection, setSidebarSection] = useState<
+    "conversations" | "missions" | "monitoring"
+  >("conversations");
   const [session, setSession] = useState<ConversationSession | null>(null);
   const [draft, setDraft] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -97,11 +102,32 @@ export default function AssistantPage() {
     }
   }, []);
 
+  const loadAllMissions = useCallback(
+    async (cursor?: number | null, status?: string) => {
+      setAllMissionsLoading(true);
+      try {
+        const page = await api.missions({
+          limit: 20,
+          cursor: cursor ?? null,
+          mission_status: status || undefined,
+        });
+        setAllMissions((prev) => (cursor ? [...prev, ...page.items] : page.items));
+        setMissionsCursor(page.next_cursor);
+      } catch {
+        setAllMissions((prev) => (cursor ? prev : []));
+      } finally {
+        setAllMissionsLoading(false);
+      }
+    },
+    [],
+  );
+
   useEffect(() => {
     if (channel.channel === "checking") return;
     void loadSessions();
     void loadMonitorMissions();
-  }, [loadMonitorMissions, loadSessions, channel.channel]);
+    void loadAllMissions(null, "");
+  }, [loadAllMissions, loadMonitorMissions, loadSessions, channel.channel]);
 
   useEffect(() => {
     if (channel.channel === "checking") return;
@@ -400,47 +426,81 @@ export default function AssistantPage() {
         {/* 对话历史与巡查结果 */}
         <aside className="hidden min-h-0 flex-col border-r border-line lg:flex">
           <div className="border-b border-line px-3 py-3">
-            <div className="grid grid-cols-2 gap-1 rounded-lg border border-line bg-black/10 p-1">
-              <button
-                type="button"
-                aria-pressed={sidebarSection === "conversations"}
-                onClick={() => setSidebarSection("conversations")}
-                className={`rounded-md px-2 py-2 text-sm font-medium transition-colors ${
-                  sidebarSection === "conversations"
-                    ? "bg-canvas-alt text-ink shadow-sm"
-                    : "text-muted hover:bg-canvas-alt hover:text-ink"
-                }`}
-              >
-                对话历史
-              </button>
-              <button
-                type="button"
-                aria-pressed={sidebarSection === "monitoring"}
-                onClick={() => setSidebarSection("monitoring")}
-                className={`rounded-md px-2 py-2 text-sm font-medium transition-colors ${
-                  sidebarSection === "monitoring"
-                    ? "bg-canvas-alt text-ink shadow-sm"
-                    : "text-muted hover:bg-canvas-alt hover:text-ink"
-                }`}
-              >
-                巡查结果
-              </button>
+            <div className="grid grid-cols-3 gap-1 rounded-lg border border-line bg-canvas-alt p-1">
+              {(
+                [
+                  { key: "conversations", label: "对话" },
+                  { key: "missions", label: "任务" },
+                  { key: "monitoring", label: "巡查" },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  aria-pressed={sidebarSection === item.key}
+                  onClick={() => setSidebarSection(item.key)}
+                  className={`rounded-md px-2 py-2 text-sm font-medium transition-colors ${
+                    sidebarSection === item.key
+                      ? "bg-surface text-ink"
+                      : "text-muted hover:text-ink"
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
             </div>
           </div>
           <div className="flex items-center justify-between px-4 py-3">
             <span className="text-sm font-medium text-ink-soft">
-              {sidebarSection === "conversations" ? "最近对话" : "最近巡查"}
+              {sidebarSection === "conversations"
+                ? "最近对话"
+                : sidebarSection === "missions"
+                  ? "全部任务"
+                  : "最近巡查"}
             </span>
             <button
               type="button"
               onClick={() =>
-                void (sidebarSection === "conversations" ? loadSessions() : loadMonitorMissions())
+                void (sidebarSection === "conversations"
+                  ? loadSessions()
+                  : sidebarSection === "missions"
+                    ? loadAllMissions(null, missionsStatus)
+                    : loadMonitorMissions())
               }
               className="text-xs text-muted transition-colors hover:text-ink"
             >
               刷新
             </button>
           </div>
+
+          {sidebarSection === "missions" ? (
+            <div className="flex flex-wrap gap-1.5 px-3 pb-2">
+              {(
+                [
+                  { key: "", label: "全部" },
+                  { key: "ACTION_PENDING", label: "等你批准" },
+                  { key: "COMPLETED", label: "已完成" },
+                  { key: "FAILED", label: "未成功" },
+                ] as const
+              ).map((filter) => (
+                <button
+                  key={filter.key || "all"}
+                  type="button"
+                  onClick={() => {
+                    setMissionsStatus(filter.key);
+                    void loadAllMissions(null, filter.key);
+                  }}
+                  className={`rounded-full border px-2.5 py-1 text-2xs transition-colors ${
+                    missionsStatus === filter.key
+                      ? "border-accent-line bg-accent-soft text-accent-deep"
+                      : "border-line text-muted hover:border-line-strong hover:text-ink"
+                  }`}
+                >
+                  {filter.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
           <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
             {sidebarSection === "conversations" ? (
               <>
@@ -482,9 +542,65 @@ export default function AssistantPage() {
                   <button
                     type="button"
                     onClick={() => void loadSessions(nextCursor)}
-                    className="mt-3 w-full rounded-xl border border-line bg-surface-sunken px-3 py-2 text-xs text-ink-soft transition-all hover:border-line-strong hover:bg-canvas-alt"
+                    className="mt-3 w-full rounded-xl border border-line bg-surface-sunken px-3 py-2 text-xs text-ink-soft transition-colors hover:border-line-strong hover:bg-canvas-alt"
                   >
                     加载更多对话
+                  </button>
+                ) : null}
+              </>
+            ) : sidebarSection === "missions" ? (
+              <>
+                {allMissionsLoading && allMissions.length === 0 ? (
+                  <LoadingRows rows={4} />
+                ) : allMissions.length === 0 ? (
+                  <p className="px-2 py-4 text-xs leading-relaxed text-muted">
+                    暂无符合条件的任务。切换筛选条件，或直接在右侧提出经营问题。
+                  </p>
+                ) : (
+                  <ul className="space-y-1.5">
+                    {allMissions.map((item) => {
+                      return (
+                        <li key={item.mission_no}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              reset();
+                              setSession(null);
+                              setResolvedMission(null);
+                              setParams({ mission: item.mission_no }, { replace: true });
+                            }}
+                            className={`w-full rounded-xl border px-3 py-3 text-left transition-colors duration-200 ${
+                              missionParam === item.mission_no
+                                ? "border-accent-line bg-accent-soft"
+                                : "border-line bg-surface-sunken hover:border-line-strong hover:bg-canvas-alt"
+                            }`}
+                          >
+                            <span className="line-clamp-2 text-sm font-medium leading-snug text-ink">
+                              {item.title || "未命名任务"}
+                            </span>
+                            <span className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                              <StatusChip status={item.mission_status} />
+                              <span className="text-muted">
+                                {item.source_type === "MONITOR" ? "巡查发现" : "用户任务"}
+                              </span>
+                            </span>
+                            <span className="num mt-1.5 block text-2xs text-faint">
+                              {item.mission_no} · {relativeTime(item.created_at)}
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+                {missionsCursor !== null ? (
+                  <button
+                    type="button"
+                    onClick={() => void loadAllMissions(missionsCursor, missionsStatus)}
+                    disabled={allMissionsLoading}
+                    className="mt-3 w-full rounded-xl border border-line bg-surface-sunken px-3 py-2 text-xs text-ink-soft transition-colors hover:border-line-strong hover:bg-canvas-alt disabled:opacity-50"
+                  >
+                    {allMissionsLoading ? "加载中…" : "加载更多任务"}
                   </button>
                 ) : null}
               </>
@@ -497,7 +613,6 @@ export default function AssistantPage() {
             ) : (
               <ul className="space-y-1.5">
                 {monitorMissions.map((item) => {
-                  const itemStatus = statusMeta(item.mission_status);
                   const itemPriority = PRIORITY_META[item.priority];
                   return (
                     <li key={item.mission_no}>
@@ -511,7 +626,7 @@ export default function AssistantPage() {
                         }}
                         className={`w-full rounded-xl border px-3 py-3 text-left transition-colors duration-200 ${
                           missionParam === item.mission_no
-                            ? "border-accent-line/40 bg-accent/[0.08]"
+                            ? "border-accent-line bg-accent-soft"
                             : "border-line bg-surface-sunken hover:border-line-strong hover:bg-canvas-alt"
                         }`}
                       >
@@ -519,13 +634,10 @@ export default function AssistantPage() {
                           {item.title || "经营巡查"}
                         </span>
                         <span className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-                          <span className={itemStatus.tone === "danger" ? "text-red-300" : "text-ink-soft"}>
-                            {itemStatus.label}
-                          </span>
-                          <span className="text-muted/50">·</span>
+                          <StatusChip status={item.mission_status} />
                           <span className="text-muted">{itemPriority.label}优先级</span>
                         </span>
-                        <span className="mt-1.5 block text-xs text-muted">
+                        <span className="mt-1.5 block text-2xs text-faint">
                           {relativeTime(item.created_at)}
                         </span>
                       </button>

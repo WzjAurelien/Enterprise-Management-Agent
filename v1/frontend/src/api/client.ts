@@ -1,4 +1,5 @@
 import type {
+  AgentQualitySummary,
   ApiErrorResponse,
   AssistantAskRequest,
   AsyncAssistantAccepted,
@@ -336,6 +337,16 @@ export const api = {
   modelUsage(limit = 20): Promise<ModelUsageSummary> {
     if (useMock()) return Promise.resolve(mockUsage(limit));
     return request<ModelUsageSummary>(withQuery(`${BASE}/metrics/model-usage`, { limit }));
+  },
+
+  /**
+   * Agent 质量评测：成功率、证据覆盖率、计划对齐率、降级率。
+   * 属于"证明 AI 靠谱"的材料，放在系统能力页而不是客户主路径上。
+   */
+  agentQuality(limit = 100): Promise<AgentQualitySummary> {
+    return request<AgentQualitySummary>(
+      withQuery(`${BASE}/metrics/agent-quality`, { limit }),
+    );
   },
 
   demoState(): Promise<DemoSandboxState> {

@@ -120,14 +120,14 @@ export interface StatusMeta {
 }
 
 const STATUS_META: Record<MissionStatus, StatusMeta> = {
-  PLANNING: { label: "规划中", tone: "info", running: true },
-  INVESTIGATING: { label: "调查中", tone: "info", running: true },
-  EXECUTING: { label: "执行中", tone: "warn", running: true },
-  VERIFYING: { label: "复验中", tone: "warn", running: true },
-  ACTION_PENDING: { label: "待审批", tone: "risk", running: false },
-  COMPLETED: { label: "已交付", tone: "ok", running: false },
+  PLANNING: { label: "正在理解目标", tone: "info", running: true },
+  INVESTIGATING: { label: "正在查证", tone: "info", running: true },
+  EXECUTING: { label: "正在处理", tone: "warn", running: true },
+  VERIFYING: { label: "正在复验", tone: "warn", running: true },
+  ACTION_PENDING: { label: "等你批准", tone: "risk", running: false },
+  COMPLETED: { label: "已完成", tone: "ok", running: false },
   PARTIAL: { label: "部分完成", tone: "warn", running: false },
-  FAILED: { label: "已失败", tone: "danger", running: false },
+  FAILED: { label: "未成功", tone: "danger", running: false },
   CANCELLED: { label: "已取消", tone: "idle", running: false },
 };
 

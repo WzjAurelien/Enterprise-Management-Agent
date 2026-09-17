@@ -9,10 +9,10 @@ import { useChannel } from "@/hooks/useChannel";
 import { EASE } from "@/components/ui/Motion";
 
 const NAV = [
-  { to: "/", label: "经营驾驶舱" },
+  { to: "/", label: "经营看板" },
   { to: "/assistant", label: "经营助手" },
-  { to: "/missions", label: "任务中心" },
-  { to: "/monitoring", label: "巡查与用量" },
+  { to: "/monitoring", label: "巡查" },
+  { to: "/capabilities", label: "系统能力" },
 ];
 
 export default function AppShell() {

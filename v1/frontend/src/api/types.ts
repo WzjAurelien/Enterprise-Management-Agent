@@ -389,6 +389,17 @@ export interface DashboardSummary {
   model_usage: ModelUsageSummary;
 }
 
+/** GET /api/v1/metrics/agent-quality —— Agent 质量评测汇总 */
+export interface AgentQualitySummary {
+  evaluated_runs: number;
+  task_success_rate: number;
+  evidence_coverage_rate: number;
+  plan_alignment_rate: number;
+  fallback_rate: number;
+  average_latency_ms: number;
+  average_token_count: number;
+}
+
 export interface ToolCapability {
   name: string;
   purpose: string;

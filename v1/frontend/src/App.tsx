@@ -8,8 +8,8 @@ import {
 
 import AppShell from "@/components/layout/AppShell";
 import AssistantPage from "@/pages/Assistant";
+import CapabilitiesPage from "@/pages/Capabilities";
 import HomePage from "@/pages/Home";
-import MissionsPage from "@/pages/Missions";
 import MonitoringPage from "@/pages/Monitoring";
 
 function RouteErrorPage() {
@@ -50,8 +50,11 @@ const router = createHashRouter([
     children: [
       { index: true, element: <HomePage /> },
       { path: "assistant", element: <AssistantPage /> },
-      { path: "missions", element: <MissionsPage /> },
+      // 任务中心已收敛进经营助手（左侧「任务」分栏），旧链接重定向过去，
+      // 保留 ?mission= 深链，客户和书签都不会失效。
+      { path: "missions", element: <Navigate to="/assistant" replace /> },
       { path: "monitoring", element: <MonitoringPage /> },
+      { path: "capabilities", element: <CapabilitiesPage /> },
       { path: "*", element: <Navigate to="/" replace /> },
     ],
   },
