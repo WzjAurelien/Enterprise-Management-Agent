@@ -786,10 +786,23 @@ class InvestigationGraph:
         model_draft: GroundedAnswer | None,
     ) -> GroundedAnswer:
         draft_findings = model_draft.findings if model_draft else []
+        # 建议映射有两条通路：
+        # 1) evidence_no 精确匹配 —— 模型直接引用了同一个证据编号；
+        # 2) 业务实体名匹配 —— 模型引用的证据编号与扫描记录不同，但描述的是同一个
+        #    企业/物料（例如"星港咖啡连锁"）。
+        #
+        # 只做 (1) 时大量条目会掉进占位文案。真实现象：28 条发现里只有 2 条拿到了
+        # 模型建议，其余全是"请业务负责人基于该数据记录确认是否需要进一步调查或处置"，
+        # 客户的观感就是"答得像数据库记录，不像建议"。
         recommendations = {
             evidence_no: finding.recommended_action
             for finding in draft_findings
             for evidence_no in finding.evidence_numbers
+        }
+        recommendations_by_entity = {
+            self._entity_phrase(finding.statement): finding.recommended_action
+            for finding in draft_findings
+            if finding.recommended_action
         }
         findings_by_key: dict[str, GroundedFinding] = {}
         domains: set[str] = set()
@@ -846,9 +859,11 @@ class InvestigationGraph:
                             observation.tool_name, record
                         ),
                         evidence_numbers=[evidence_no],
-                        recommended_action=recommendations.get(
-                            evidence_no,
-                            "请业务负责人基于该数据记录确认是否需要进一步调查或处置。",
+                        recommended_action=self._pick_recommendation(
+                            record=record,
+                            by_evidence=recommendations,
+                            by_entity=recommendations_by_entity,
+                            evidence_no=evidence_no,
                         ),
                     )
                 existing = findings_by_key.get(entity_key)
@@ -866,10 +881,15 @@ class InvestigationGraph:
             findings_by_key.values(),
             key=lambda item: (severity_rank.get(item.severity, 5), item.domain, item.statement),
         )
-        summary = (
-            f"本次调查发现 {len(findings)} 项有数据库证据支持的经营问题，"
-            f"覆盖 {len(domains)} 个业务领域。已按风险等级排序，"
-            "建议优先处理下列高风险事项；未取得证据的领域不会作出推断。"
+        # 摘要优先用模型写的：它是给客户看的第一句话，写死的模板必然生硬
+        # （旧版固定输出"本次调查发现 N 项有数据库证据支持的经营问题…"，
+        #  客户看到的是汇报口径而不是回答）。只有在模型没写、或它的数字
+        # 无法在证据里找到出处时，才退回确定性摘要，避免出现编造的数字。
+        summary = self._grounded_summary(
+            model_draft.summary if model_draft else None,
+            observations,
+            findings,
+            domains,
         )
         return GroundedAnswer(
             summary=summary,
@@ -877,6 +897,87 @@ class InvestigationGraph:
             data_gaps=model_draft.data_gaps if model_draft else [],
             next_questions=model_draft.next_questions if model_draft else [],
         )
+
+    def _grounded_summary(
+        self,
+        candidate: str | None,
+        observations: list[ToolObservation],
+        findings: list[GroundedFinding],
+        domains: set[str],
+    ) -> str:
+        """采用模型写的摘要，但要求其中出现的数字都能在工具观测里找到。
+
+        事实性由确定性渲染保证（findings 仍由执行器按记录生成），摘要只影响可读性，
+        所以这里做一次轻量的数字溯源检查：摘要里任一数字在观测数据中找不到出处，
+        就认定它不可信，退回确定性摘要。
+        """
+        text = (candidate or "").strip()
+        if text and self._numbers_are_grounded(text, observations):
+            return text
+        return self._deterministic_summary(findings, domains)
+
+    def _deterministic_summary(
+        self,
+        findings: list[GroundedFinding],
+        domains: set[str],
+    ) -> str:
+        """模型摘要不可用时的兜底：直接说清楚最该先处理什么。
+
+        刻意不写"本次调查发现 N 项…"这类汇报口径，也不加"总结一下"之类的标签，
+        而是给出可以立刻执行的下一步。
+        """
+        if not findings:
+            return "本次调查没有取得可支撑结论的异常记录，建议换个角度或扩大时间窗口再查一次。"
+
+        top = findings[0]
+        critical = [item for item in findings if item.severity in {"CRITICAL", "HIGH"}]
+        domain_labels = {
+            "ORDER": "订单履约",
+            "INVENTORY": "库存",
+            "PRODUCTION": "生产",
+            "SUPPLY_CHAIN": "采购供应",
+            "FINANCE": "财务信用",
+            "QUALITY": "质量",
+            "SALES": "销售",
+            "LOGISTICS": "物流",
+            "OPERATIONS": "综合经营",
+        }
+        scope = "、".join(
+            domain_labels.get(domain, domain) for domain in sorted(domains)
+        ) or "经营"
+        if critical:
+            # 分两句：先说规模，再给最紧急的一件事与下一步。
+            # 挤成一句会变成难读的长句（真实现象：摘要里陈述与建议连成 60+ 字不分段）。
+            return (
+                f"检查覆盖{scope}，其中 {len(critical)} 项需要优先处理。"
+                f"最紧急的是{top.statement}。"
+                f"建议：{top.recommended_action}"
+            )
+        return f"检查覆盖{scope}，未发现高风险问题。可关注：{top.statement}"
+
+    def _numbers_are_grounded(
+        self,
+        text: str,
+        observations: list[ToolObservation],
+    ) -> bool:
+        """摘要里的数字必须能在工具观测中找到，否则视为无出处。"""
+        numbers = set(re.findall(r"\d+(?:\.\d+)?", text))
+        if not numbers:
+            return True
+        haystack = json.dumps(
+            [observation.output for observation in observations],
+            ensure_ascii=False,
+            default=str,
+        )
+        for number in numbers:
+            if number in haystack:
+                continue
+            # 允许整数的千分位与去尾零写法互相匹配
+            normalized = number.rstrip("0").rstrip(".") if "." in number else number
+            if normalized and normalized in haystack:
+                continue
+            return False
+        return True
 
     def _tool_severity(self, fulfillment_status: Any) -> str:
         """没有显式 severity 的记录（如订单行）按履约状态推断严重度。"""
@@ -889,15 +990,10 @@ class InvestigationGraph:
 
     def _record_statement(self, tool_name: str, record: dict[str, Any]) -> str:
         if record.get("title") and record.get("description"):
-            metric = ""
-            if record.get("metric_name") is not None:
-                metric = (
-                    f"；指标 {record['metric_name']}={record.get('metric_value')} "
-                    f"{record.get('metric_unit', '')}，"
-                    f"阈值={record.get('threshold_value')}"
-                )
+            description = str(record["description"])
             return self._humanize_numeric_text(
-                f"{record['title']}：{record['description']}{metric}"
+                f"{record['title']}：{description}"
+                f"{self._metric_phrase(record, description)}"
             )
         statement = self._tool_record_statement(tool_name, record)
         if statement is not None:
@@ -906,6 +1002,95 @@ class InvestigationGraph:
             f"{tool_name} 返回数据库记录："
             f"{json.dumps(record, ensure_ascii=False, sort_keys=True)}"
         )[:1000]
+
+    @staticmethod
+    def _entity_phrase(statement: str) -> str:
+        """从陈述里取出业务实体名（企业名或物料名），用于跨证据编号匹配建议。
+
+        模型对同一实体的称呼与扫描记录一致（例如都叫“星港咖啡连锁”），
+        因此实体名比证据编号更适合做建议映射的键。
+        """
+        head = re.split(r"[：:，,、。；;（(]", statement.strip(), maxsplit=1)[0]
+        return head.strip()
+
+    def _pick_recommendation(
+        self,
+        *,
+        record: dict[str, Any],
+        by_evidence: dict[str, str],
+        by_entity: dict[str, str],
+        evidence_no: str,
+    ) -> str:
+        """为一条发现挑选可执行的建议。
+
+        优先级：证据编号精确匹配 → 业务实体名匹配 → 该实体通用的下一步。
+        最后的兜底刻意不写“请业务负责人确认是否需要进一步调查”这类空话，
+        它不携带任何可执行信息，正是让整份结论读起来像数据库记录的原因。
+        """
+        hit = by_evidence.get(evidence_no)
+        if hit:
+            return hit
+        statement = self._record_statement("", record)
+        hit = by_entity.get(self._entity_phrase(statement))
+        if hit:
+            return hit
+        # 兜底只提实体名，不要复述问题描述：record["title"] 往往已经含了
+        # "橙麦烘焙门店 存在信用或逾期风险"这样的完整描述，再套进模板会得到
+        # "核实橙麦烘焙门店 存在信用或逾期风险的当前状态…"这种重复啰嗦的句子。
+        entity = self._entity_phrase(self._record_statement("", record)).split(" ")[0]
+        if entity:
+            return f"核实{entity}的当前状态，并确定责任人、时限与完成标准。"
+        return "核实该记录的当前状态，并确定责任人、时限与完成标准。"
+
+    @staticmethod
+    def _metric_phrase(record: dict[str, Any], description: str) -> str:
+        """把指标写成客户能读懂的一句，而不是暴露内部字段名。
+
+        真实现象：旧实现直接拼接
+        "；指标 amount_over_limit=136200 CNY，阈值=0"，
+        把数据库字段名（amount_over_limit）与裸阈值甩给客户，读起来像日志。
+
+        另一个真实现象：记录自带的 description 往往已经含了同一个数字
+        （"逾期应收 230000，预计信用敞口 436200，超限 136200"），
+        再追加一次会出现"超限 136200，超出上限 136200 CNY"这种重复。
+        因此这里先判断该数字是否已在描述里出现，出现就不再重复。
+        """
+        name = record.get("metric_name")
+        value = record.get("metric_value")
+        if name is None or value is None:
+            return ""
+
+        value_text = str(value)
+        # 描述里已经有这个数字，说明它已经表达过，不再追加
+        if value_text and value_text in description:
+            return ""
+
+        unit = str(record.get("metric_unit") or "").strip()
+        threshold = record.get("threshold_value")
+
+        if threshold is not None and str(name).startswith("amount_over"):
+            return f"，超出上限 {value_text} {unit}".rstrip()
+        if name == "safety_stock_gap":
+            return f"，比安全库存少 {value_text} {unit}".rstrip()
+        if name == "shortage_qty":
+            return f"，缺口 {value_text} {unit}".rstrip()
+
+        labels = {
+            "days_to_expiry": "距到期",
+            "expiring_qty": "临期数量",
+            "delay_days": "延误天数",
+            "on_hand_qty": "在库数量",
+            "available_qty": "可用数量",
+            "open_qty": "未交付数量",
+            "reserved_qty": "已占用数量",
+            "sales_drop_rate": "销售下滑",
+            "amount_over_limit": "超额金额",
+        }
+        label = labels.get(str(name), str(name).replace("_", " "))
+        suffix = ""
+        if threshold not in (None, 0, "0"):
+            suffix = f"（阈值 {threshold}）"
+        return f"，{label} {value_text} {unit}{suffix}".rstrip()
 
     @staticmethod
     def _tool_record_statement(

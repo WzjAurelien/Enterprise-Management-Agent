@@ -684,8 +684,13 @@ def test_unparseable_model_draft_degrades_to_deterministic_answer(
     answer = state["answer"]
     assert len(answer.findings) == 1
     assert answer.findings[0].evidence_numbers == ["EVD-TEST"]
-    # 缺少模型建议时使用兜底建议文本，而不是伪造模型输出
-    assert "请业务负责人" in answer.findings[0].recommended_action
+    # 缺少模型建议时使用兜底建议，而不是伪造模型输出。
+    # 兜底文案本身也要求可执行：早期版本是"请业务负责人基于该数据记录确认是否需要
+    # 进一步调查或处置"，不含任何可执行信息，是结论读起来像数据库记录的主因之一。
+    fallback = answer.findings[0].recommended_action
+    assert fallback.strip()
+    assert "请业务负责人" not in fallback
+    assert any(word in fallback for word in ("责任人", "时限", "完成标准"))
     assert answer.data_gaps == []
     assert answer.next_questions == []
 
