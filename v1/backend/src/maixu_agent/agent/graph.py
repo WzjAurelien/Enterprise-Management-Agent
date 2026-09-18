@@ -848,7 +848,21 @@ class InvestigationGraph:
                         or record.get("customer_code")
                         or evidence_no
                     )
-                    entity_key = f"{observation.tool_name}:{business_key}:{evidence_no}"
+                    # 去重按"业务身份"，而不是证据编号，也不是整条记录：
+                    #
+                    # 旧实现在键尾拼了 evidence_no。它每条记录都不同，于是键永远唯一、
+                    # 去重彻底失效：同一生产批次的三条投诉本该合并成一条
+                    # （证据累积到同一发现上），实际输出了三条几乎相同的发现。
+                    #
+                    # 但只按 tool_name 去重又会误合并：订单工具为同一客户的每一行各返回
+                    # 一条记录（例如缺口 140 与缺口 0），它们信息不同、必须各自保留。
+                    # 因此取"能区分明细行、又能合并同源记录"的字段组合。
+                    identity = self._record_identity(record)
+                    entity_key = (
+                        f"{observation.tool_name}:{identity}"
+                        if identity is not None
+                        else f"{observation.tool_name}:{business_key}:{evidence_no}"
+                    )
                 finding = GroundedFinding(
                         domain=domain,
                         severity=str(
@@ -945,15 +959,18 @@ class InvestigationGraph:
         scope = "、".join(
             domain_labels.get(domain, domain) for domain in sorted(domains)
         ) or "经营"
+        # 先回答问题本身，再交代范围：旧实现用"检查覆盖…"开头，等于把
+        # 客户的问题推到第二位。这里改为第一句直接给出最关键的事实。
+        # statement 本身常以句号结尾，直接再补句号会得到"。。"
+        lead = top.statement.rstrip("。.；; ")
         if critical:
-            # 分两句：先说规模，再给最紧急的一件事与下一步。
-            # 挤成一句会变成难读的长句（真实现象：摘要里陈述与建议连成 60+ 字不分段）。
             return (
-                f"检查覆盖{scope}，其中 {len(critical)} 项需要优先处理。"
-                f"最紧急的是{top.statement}。"
+                f"{lead}。"
+                f"这是本次{scope}检查中最需要优先处理的一项"
+                f"（共 {len(critical)} 项需优先处理）。"
                 f"建议：{top.recommended_action}"
             )
-        return f"检查覆盖{scope}，未发现高风险问题。可关注：{top.statement}"
+        return f"{lead}。{scope}检查未发现其他高风险问题。"
 
     def _numbers_are_grounded(
         self,
@@ -998,10 +1015,53 @@ class InvestigationGraph:
         statement = self._tool_record_statement(tool_name, record)
         if statement is not None:
             return self._humanize_numeric_text(statement)
-        return (
-            f"{tool_name} 返回数据库记录："
-            f"{json.dumps(record, ensure_ascii=False, sort_keys=True)}"
-        )[:1000]
+        # 最后兜底也必须是可读句子。旧实现把整条记录 json.dumps 出来，
+        # 真实现象：客户看到
+        # 'get_quality_batch_impact 返回数据库记录：{"available_qty": null, ...}'，
+        # 这是给机器看的，不是给人看的。改为抽取有意义的字段拼成一句话。
+        parts = [
+            f"{label}{record[key]}"
+            for key, label in (
+                ("production_batch_no", "批次 "),
+                ("item_name", "物料 "),
+                ("lot_no", "批号 "),
+                ("warehouse_code", "仓库 "),
+                ("quality_status", "质量状态 "),
+                ("on_hand_qty", "在库 "),
+                ("available_qty", "可用 "),
+                ("customer_name", "客户 "),
+                ("complaint_no", "投诉单 "),
+                ("complaint_type", "类型 "),
+                ("description", "描述 "),
+                ("shipment_no", "发货单 "),
+            )
+            if record.get(key) not in (None, "", "null")
+        ]
+        if parts:
+            return "，".join(parts) + "。"
+        keys = "、".join(sorted(k for k in record if record.get(k) not in (None, "")))
+        return f"{tool_name} 返回记录，包含字段：{keys}。" if keys else f"{tool_name} 返回一条空记录。"
+
+    @staticmethod
+    def _record_identity(record: dict[str, Any]) -> str | None:
+        """给出记录的业务身份，用于判断两条记录是否属于同一件事。
+
+        取值分两类：
+        - 批次类：同一生产批次/批号的多条记录（例如同一批次的几条投诉）属于同一件事，
+          应当合并并把证据累积到同一条发现上；
+        - 单据明细类：按单据号 + 物料 + 明细序号区分，保证一张单里的多行各自保留。
+        取不到时返回 None，调用方退回旧的唯一键，避免误合并。
+        """
+        for keys in (
+            ("production_batch_no",),
+            ("lot_no",),
+            ("order_no", "item_code", "line_no"),
+            ("purchase_order_no", "item_code", "line_no"),
+            ("complaint_no",),
+        ):
+            if all(record.get(key) not in (None, "") for key in keys):
+                return "|".join(str(record[key]) for key in keys)
+        return None
 
     @staticmethod
     def _entity_phrase(statement: str) -> str:
@@ -1155,6 +1215,33 @@ class InvestigationGraph:
                 f"{value('component_item_name', value('component_item_code'))} 生产需求："
                 f"含损耗需求 {value('required_with_waste_qty')}{suffix}，当前可用 "
                 f"{value('available_qty')}{suffix}，缺口 {value('shortage_qty')}{suffix}。"
+            )
+        if tool_name == "get_quality_batch_impact":
+            # 该工具返回两类记录，必须分开渲染，否则会掉进兜底，
+            # 客户看到的就是原始字段（真实现象：整条 JSON 被直接展示）。
+            record_type = str(record.get("record_type") or "").upper()
+            if record_type == "COMPLAINT":
+                return (
+                    f"客户 {value('customer_name', value('customer_code'))} 就批次 "
+                    f"{value('production_batch_no')} 提交投诉 {value('complaint_no')}"
+                    f"（{value('complaint_date')}，{value('complaint_type')}，严重度 "
+                    f"{value('severity')}，状态 {value('complaint_status')}）："
+                    f"{value('description')}。涉及物料 {value('item_name')}"
+                    f"（{value('item_code')}），相关发货单 {value('shipment_no')}。"
+                )
+            if record_type == "INVENTORY_LOT":
+                return (
+                    f"批次 {value('production_batch_no')} 的库存：仓库 "
+                    f"{value('warehouse_code')}，批号 {value('lot_no')}，物料 "
+                    f"{value('item_name')}（{value('item_code')}），质量状态 "
+                    f"{value('quality_status')}，在库 {value('on_hand_qty')}{suffix}，"
+                    f"已预留 {value('reserved_qty')}{suffix}，可用 "
+                    f"{value('available_qty')}{suffix}。"
+                )
+            return (
+                f"批次影响记录（{value('record_type')}）：物料 {value('item_name')}，"
+                f"客户 {value('customer_name')}，投诉 {value('complaint_no')}，"
+                f"仓库 {value('warehouse_code')}。"
             )
         if tool_name == "get_quality_batch_risk":
             return (

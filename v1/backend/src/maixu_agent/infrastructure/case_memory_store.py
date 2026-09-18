@@ -31,6 +31,26 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _looks_like_raw_dump(text: str) -> bool:
+    """判断一段文本是否像原始记录转储，而不是给人读的句子。
+
+    真实现象：结论里出现 '返回数据库记录：{"available_qty": null, ...}'，
+    这类内容会污染案例库并被反复引用，必须在写入前识别出来。
+    """
+    if not text:
+        return False
+    if "返回数据库记录" in text:
+        return True
+    # 形如 {"key": value, ...} 的原始 JSON 片段
+    if re.search(r'\{\s*"[A-Za-z_]+"\s*:', text):
+        return True
+    # 大量 null 或下划线字段名成堆出现
+    if text.count("null") >= 3:
+        return True
+    snake_fields = len(re.findall(r"\b[a-z]+_[a-z_]+\b", text))
+    return snake_fields >= 5
+
+
 def _json_list(value: str) -> list[str]:
     parsed = json.loads(value)
     return [str(item) for item in parsed] if isinstance(parsed, list) else []
@@ -134,7 +154,23 @@ class CaseMemoryStore:
         *,
         created_at: datetime | None = None,
     ) -> CaseMemoryItem:
-        findings = [item.statement for item in result.answer.findings[:8]]
+        # 不把"读起来像数据库转储"的内容写进长期记忆。
+        #
+        # 真实现象：一次回答里嵌了整条原始记录
+        # （'... 返回数据库记录：{"available_qty": null, ...}'）。它被存成案例后，
+        # 后续提问以 95% 相似度命中，又被塞回模型上下文，坏措辞就此扩散——
+        # 案例库会被反复引用，写入前必须拦一道。
+        # 这里逐条过滤而不是整单丢弃：干净的发现仍然有复用价值。
+        findings = [
+            item.statement
+            for item in result.answer.findings[:8]
+            if not _looks_like_raw_dump(item.statement)
+        ]
+        summary = (
+            ""
+            if _looks_like_raw_dump(result.answer.summary)
+            else result.answer.summary
+        )
         domains = sorted(
             {item.domain for item in result.answer.findings} | _domains(question)
         )
@@ -180,7 +216,11 @@ class CaseMemoryStore:
             "question": question[:5000],
             "domains_json": json.dumps(domains, ensure_ascii=False),
             "entities_json": json.dumps(entities, ensure_ascii=False),
-            "summary": result.answer.summary[:4000],
+            "summary": (
+                summary[:4000]
+                if summary
+                else f"（该次结论含原始记录，已省略正文）覆盖领域：{'、'.join(domains) or '未识别'}。"
+            ),
             "findings_json": json.dumps(findings, ensure_ascii=False),
             "recommended_solution": recommended_solution,
             "evidence_numbers_json": json.dumps(evidence_numbers, ensure_ascii=False),
