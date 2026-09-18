@@ -67,6 +67,8 @@ export default function AssistantPage() {
   );
   const [elapsed, setElapsed] = useState(0);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  // 记录上一轮是否已经有结果，用来判断这一轮的结果是否"刚刚到达"
+  const hadAnswerRef = useRef(false);
 
   const loadSessions = useCallback(async (cursor?: number | null) => {
     setSessionsLoading(true);
@@ -325,6 +327,24 @@ export default function AssistantPage() {
   }, [displayed]);
 
   useEffect(() => {
+    // 滚动策略要区分两种情形：
+    // - 新消息刚发出：滚到底，让用户看到自己的提问与进度；
+    // - 结果刚刚到达（这一轮从无结果变为有结果）：滚到**回答开头**。
+    //
+    // 真实现象：以前两种情况都 scrollIntoView 到底部，结果返回时整段回答
+    // （实测 338px 高）被顶到视口上方 157px 之外，用户第一眼只能看到列表末尾的
+    // "以下 N 项"，看起来就像"没有正面回答我"。
+    const hasAnswer = Boolean(displayed?.result);
+    const resultJustArrived = hasAnswer && !hadAnswerRef.current;
+    hadAnswerRef.current = hasAnswer;
+
+    if (resultJustArrived) {
+      const answerStart = document.querySelector("[data-answer-start]");
+      if (answerStart) {
+        answerStart.scrollIntoView({ behavior: "smooth", block: "start" });
+        return;
+      }
+    }
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages.length, displayed?.status, displayed?.result]);
 
@@ -1085,12 +1105,25 @@ function MissionStatusCard({
           </div>
         </div>
       ) : payload ? (
-        <div className="mt-5">
+        <div className="mt-5" data-answer-start="">
           <div className="border-b border-line pb-5">
-            <h2 className="text-xl font-bold leading-snug text-ink">
-              当前有 {priorityFindings.length} 项经营问题需要优先关注
-            </h2>
-            <p className="mt-2 text-sm leading-relaxed text-muted">{payload.answer.summary}</p>
+            {/*
+              回答正文放在最显眼的位置。
+              旧实现这里写死了"当前有 N 项经营问题需要优先关注"当 h2，
+              把模型真正回答问题的 summary 压成下面的小字副标题 ——
+              于是客户问"某批次影响哪些客户和库存"，第一眼看到的永远是
+              "当前有 N 项经营问题需要优先关注"，答非所问。
+            */}
+            <p className="text-base leading-relaxed text-ink">{payload.answer.summary}</p>
+            {priorityFindings.length ? (
+              <p className="mt-3 text-xs text-muted">
+                以下 {priorityFindings.length} 项按风险程度排列
+                {payload.answer.findings.length > priorityFindings.length
+                  ? `（共 ${payload.answer.findings.length} 条证据记录）`
+                  : ""}
+                。
+              </p>
+            ) : null}
           </div>
 
           <div>
