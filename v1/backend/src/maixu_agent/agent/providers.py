@@ -352,10 +352,23 @@ class OpenAICompatibleProvider:
         }
         return self._structured_call(
             GoalSpec,
-            "Extract the business objective, constraints, success criteria, related entity identifiers, and ambiguities. "
-            "Do not invent facts. The task may contain a clearly labelled historical-case section; "
-            "treat it only as investigation context. Do not copy a historical entity into the current "
-            "task unless it also appears in the current user question.",
+            "先判断客户在问什么，据此设置 question_type —— 它决定后续流程的轻重：\n"
+            "LOOKUP 查证：问事实与影响范围，例如“某批次/某订单/某客户/某物料 影响哪些客户、"
+            "涉及多少库存、是否够用、什么时候到期”。只需把事实与范围讲清楚，不需要方案。\n"
+            "DIAGNOSIS 诊断：问原因、风险程度或趋势，例如“为什么缺货”“风险有多大”。"
+            "需要给出判断与依据，仍不需要完整处置方案。\n"
+            "DECISION 决策：问该怎么办，例如“怎么调配”“如何在减少报损的前提下处理”。"
+            "只有这一类（以及巡检）需要候选方案与取舍。\n"
+            "MONITORING 巡检：主动体检，没有具体提问对象。\n"
+            "判断依据是客户想得到什么，而不是话题严重与否：问“影响哪些客户”即使涉及高风险，"
+            "仍然是 LOOKUP。\n"
+            "然后提取 objective（一句话复述客户真正想知道什么）、constraints、"
+            "related_entities（订单号、批次号、物料编码、客户编码等真实出现的标识），"
+            "以及 ambiguities。不要编造事实。\n"
+            "success_criteria 只在问题确实是待完成的任务时才填；查证与诊断类留空数组，"
+            "不要把“回答这个问题”硬写成成功标准。\n"
+            "任务里可能带一段明确标注的历史案例，只作调查线索；历史实体不得挪用到当前问题，"
+            "除非它也出现在客户当前提问中。",
             prompt,
         )
 
@@ -368,173 +381,11 @@ class OpenAICompatibleProvider:
         prompt = {
             "goal": goal.model_dump(mode="json"),
             "feedback": feedback or [],
-            "available_tools": {
-                "get_order_fulfillment_risk": {
-                    "input": {"order_no": "string"},
-                    "purpose": "Query item-level open quantity, available stock, and shortage evidence.",
-                    "output": {
-                        "order_no": "string",
-                        "lines": [
-                            {
-                                "customer_code": "string",
-                                "requested_delivery_date": "YYYY-MM-DD",
-                                "item_code": "string",
-                                "open_qty": "number",
-                                "available_qty": "number",
-                                "shortage_qty": "number",
-                                "fulfillment_status": "string",
-                            }
-                        ],
-                    },
-                },
-                "get_inventory_availability": {
-                    "input": {"item_code": "string"},
-                    "purpose": "Query aggregate stock, reservations, safety stock, and expiring quantity.",
-                    "output": {
-                        "records": [
-                            {
-                                "item_code": "string",
-                                "available_qty": "number",
-                                "expiring_30d_qty": "number",
-                            }
-                        ]
-                    },
-                },
-                "get_expiring_inventory": {
-                    "input": {"item_code": "string|null", "within_days": "1..30"},
-                    "purpose": "Query available lots approaching expiry.",
-                    "output": {
-                        "records": [
-                            {
-                                "lot_no": "string",
-                                "item_code": "string",
-                                "available_qty": "number",
-                                "expiry_date": "YYYY-MM-DD",
-                                "days_to_expiry": "integer",
-                            }
-                        ]
-                    },
-                },
-                "calculate_production_requirements": {
-                    "input": {"product_item_code": "string", "production_qty": "number>0"},
-                    "purpose": "Calculate BOM material needs, waste-adjusted needs, and shortages.",
-                    "output": {
-                        "records": [
-                            {
-                                "component_item_code": "string",
-                                "required_with_waste_qty": "number",
-                                "available_qty": "number",
-                                "shortage_qty": "number",
-                            }
-                        ]
-                    },
-                },
-                "get_purchase_arrival_risk": {
-                    "input": {"item_code": "string", "required_by_date": "YYYY-MM-DD"},
-                    "purpose": "Compare open purchase arrivals with the business-required date.",
-                    "output": {
-                        "records": [
-                            {
-                                "purchase_order_no": "string",
-                                "item_code": "string",
-                                "expected_delivery_date": "YYYY-MM-DD",
-                                "days_after_required": "integer",
-                                "arrival_status": "string",
-                            }
-                        ]
-                    },
-                },
-                "get_customer_credit_exposure": {
-                    "input": {"customer_code": "string"},
-                    "purpose": "Query credit limit, receivables, open orders, and over-limit amount.",
-                    "output": {
-                        "records": [
-                            {
-                                "customer_code": "string",
-                                "credit_limit": "number",
-                                "overdue_receivable": "number",
-                                "projected_exposure": "number",
-                                "amount_over_limit": "number",
-                            }
-                        ]
-                    },
-                },
-                "get_quality_batch_risk": {
-                    "input": {"production_batch_no": "string"},
-                    "purpose": "Query complaint concentration and severity for a production batch.",
-                    "output": {
-                        "records": [
-                            {
-                                "production_batch_no": "string",
-                                "complaint_count": "integer",
-                                "high_severity_count": "integer",
-                            }
-                        ]
-                    },
-                },
-                "scan_operating_anomalies": {
-                    "input": {
-                        "as_of_date": "YYYY-MM-DD|null",
-                        "lookback_days": "integer 7..90",
-                    },
-                    "purpose": (
-                        "Proactively scan order, inventory, supply chain, logistics, "
-                        "sales, finance, and quality data for operating anomalies."
-                    ),
-                    "output": {
-                        "records": [
-                            {
-                                "domain": "string",
-                                "severity": "MEDIUM|HIGH|CRITICAL",
-                                "entity_type": "string",
-                                "entity_id": "string",
-                                "title": "string",
-                                "metric_name": "string",
-                                "metric_value": "number",
-                                "threshold_value": "number",
-                                "description": "string",
-                                "recommended_tool": "string",
-                            }
-                        ]
-                    },
-                },
-                "get_sales_trend": {
-                    "input": {
-                        "as_of_date": "YYYY-MM-DD|null",
-                        "window_days": "integer 7..90",
-                    },
-                    "purpose": "Compare sales, shipped amount, and open amount across current and previous periods.",
-                    "output": {
-                        "records": [
-                            {
-                                "period_name": "CURRENT|PREVIOUS",
-                                "order_count": "integer",
-                                "sales_amount": "number",
-                                "shipped_amount": "number",
-                                "open_amount": "number",
-                            }
-                        ]
-                    },
-                },
-                "get_logistics_delay_risk": {
-                    "input": {
-                        "order_no": "string|null",
-                        "as_of_date": "YYYY-MM-DD|null",
-                    },
-                    "purpose": "Check shipment creation, remaining quantity, and overdue delivery status for orders.",
-                    "output": {
-                        "records": [
-                            {
-                                "order_no": "string",
-                                "open_qty": "number",
-                                "latest_shipment_status": "string",
-                                "days_overdue": "integer",
-                                "logistics_status": "string",
-                            }
-                        ]
-                    },
-                },
-            },
+            # 直接使用已注册的工具契约，而不是在这里另抄一份。
+            # 真实现象：这里曾硬编码 7 个工具，漏掉了 get_quality_batch_impact，
+            # 于是"某批次影响哪些客户和库存"这类问题在计划阶段根本看不到该工具，
+            # 只能靠执行阶段临时补调，覆盖往往不全。
+            "available_tools": TOOL_CONTRACTS,
         }
         return self._structured_call(
             AgentPlan,
@@ -567,6 +418,7 @@ class OpenAICompatibleProvider:
     ) -> GroundedAnswer:
         prompt = {
             "task": mission.source_text,
+            "question_type": goal.question_type.value,
             "goal": goal.model_dump(mode="json"),
             "plan_summary": plan.summary,
             "tool_observations": [
@@ -588,8 +440,16 @@ class OpenAICompatibleProvider:
             "【表达】用简体中文，面向不懂技术的管理者：不要出现数据库字段名或内部指标名；"
             "summary 的第一句必须直接回答用户问的那件事，答案本身要具体"
             "（例如用户问“影响哪些客户和库存”，第一句就要点出客户名与物料/数量），"
-            "不要用“检查覆盖…”“本次调查发现…”这类交代范围的话开头；"
-            "回答完问题后再给依据与最该先处理的事项；"
+            "不要用“检查覆盖…”“本次调查发现…”“当前有 N 项问题需要关注”这类话开头。"
+            "【按 question_type 决定回答形态】"
+            "LOOKUP 查证：客户要的是事实与范围。summary 用完整几句话把“影响了谁、涉及什么"
+            "物料与数量、库存是否够、还有哪些关联”讲清楚；findings 只列与该问题直接相关的对象，"
+            "recommended_action 留空或只写“如需处置可继续追问”，不要主动铺开处置方案，"
+            "也不要罗列与该问题无关的其他领域问题。"
+            "DIAGNOSIS 诊断：summary 先给判断与结论，再给支撑依据；findings 列证据，"
+            "recommended_action 可给方向性建议，不必写成完整方案。"
+            "DECISION 决策与 MONITORING 巡检：summary 先给结论与最该先做的事；"
+            "findings 覆盖需要处置的问题；recommended_action 写成可执行的下一步。"
             "数字要带业务单位与对象（例如“星港咖啡逾期应收 23 万元”），不要只给裸数字；"
             "不要写“本次调查发现 N 项…”这类汇报口径，也不要用"
             "“值得注意的是”“综上所述”“总结一下”“一句话概括”这类填充或总结标签；"

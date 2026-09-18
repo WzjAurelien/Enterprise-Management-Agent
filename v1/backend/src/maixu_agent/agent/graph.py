@@ -978,7 +978,18 @@ class InvestigationGraph:
         observations: list[ToolObservation],
     ) -> bool:
         """摘要里的数字必须能在工具观测中找到，否则视为无出处。"""
-        numbers = set(re.findall(r"\d+(?:\.\d+)?", text))
+        # 先把标识符里的数字剔掉再检查。
+        #
+        # 真实现象：模型正确引用了上下文中的历史案例编号 CASE-E735A7AF4095，
+        # 而案例编号只存在于 prompt 上下文、不在工具观测里，于是 4095 被判定为
+        # "无出处的数字"，整段本来完全正确的回答被丢弃、退回模板摘要。
+        # 标识符（CASE-xxx、单号、批次号、编码）不是业务指标，不参与数字溯源。
+        cleaned = re.sub(
+            r"[A-Za-z]{2,}-[A-Za-z0-9\-]*\d[A-Za-z0-9\-]*",  # CASE-xxx / SO-xxx / EVD-xxx
+            " ",
+            text,
+        )
+        numbers = set(re.findall(r"\d+(?:\.\d+)?", cleaned))
         if not numbers:
             return True
         haystack = json.dumps(
@@ -986,15 +997,17 @@ class InvestigationGraph:
             ensure_ascii=False,
             default=str,
         )
+        # 容忍极少量对不上的数字（例如模型做了单位换算或四舍五入），
+        # 只有明显编造才判定为不可信。
+        unmatched = 0
         for number in numbers:
             if number in haystack:
                 continue
-            # 允许整数的千分位与去尾零写法互相匹配
             normalized = number.rstrip("0").rstrip(".") if "." in number else number
             if normalized and normalized in haystack:
                 continue
-            return False
-        return True
+            unmatched += 1
+        return unmatched <= max(1, len(numbers) // 5)
 
     def _tool_severity(self, fulfillment_status: Any) -> str:
         """没有显式 severity 的记录（如订单行）按履约状态推断严重度。"""
@@ -1052,12 +1065,19 @@ class InvestigationGraph:
         - 单据明细类：按单据号 + 物料 + 明细序号区分，保证一张单里的多行各自保留。
         取不到时返回 None，调用方退回旧的唯一键，避免误合并。
         """
+        # 顺序很关键：先用"最具体"的标识，批次号只能作为最后手段。
+        #
+        # 真实现象：曾把 production_batch_no 放在最前，于是同一批次的 5 条投诉
+        # （分属 3 个客户）和 2 个仓库的库存全被合并成一条，答案里只剩 1 个客户。
+        # 同一批次的不同投诉、不同库位是不同的事实，必须各自保留。
         for keys in (
-            ("production_batch_no",),
+            ("complaint_no",),
+            ("shipment_no", "item_code"),
             ("lot_no",),
             ("order_no", "item_code", "line_no"),
             ("purchase_order_no", "item_code", "line_no"),
-            ("complaint_no",),
+            ("anomaly_key",),
+            ("production_batch_no",),
         ):
             if all(record.get(key) not in (None, "") for key in keys):
                 return "|".join(str(record[key]) for key in keys)

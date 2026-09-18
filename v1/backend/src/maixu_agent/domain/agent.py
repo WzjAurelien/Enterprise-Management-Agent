@@ -39,6 +39,26 @@ class NextActionType(str, Enum):
     REPLAN = "REPLAN"
 
 
+class QuestionType(str, Enum):
+    """问题类型：决定这次对话该走多重的流程。
+
+    真实现象：以前没有这个概念，所有问题都被当成"待解决的任务"走完整链路
+    （调查 → 罗列经营问题 → 生成处置方案）。于是客户问
+    "B-DAN-20260820-A 批次的三条投诉会影响哪些客户和库存？" 这种查证类问题时，
+    得到的回答是"当前有两项经营问题需要关注"外加一套处理方案，
+    而不是"影响了哪几个客户、涉及多少库存"。
+    """
+
+    # 查证：问事实与影响范围（哪些客户、多少库存、是否够用）
+    LOOKUP = "LOOKUP"
+    # 诊断：问原因、风险程度、趋势
+    DIAGNOSIS = "DIAGNOSIS"
+    # 决策：问该怎么办，需要方案与取舍
+    DECISION = "DECISION"
+    # 巡检：主动体检，没有具体提问对象
+    MONITORING = "MONITORING"
+
+
 class GoalSpec(BaseModel):
     # 契约规则：这些模型由大模型直接产出，只校验并消费我们声明的字段。
     # 模型偶尔多写一个字段（真实现象：SolutionPortfolio 收到
@@ -48,10 +68,23 @@ class GoalSpec(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     objective: str = Field(min_length=1, max_length=1000)
+    # 问题类型。给默认值而不是必填：旧数据与 fixture 没有这个字段时，
+    # 按最通用的 DECISION 处理（仍然给出建议），不会因为缺字段而整次失败。
+    question_type: QuestionType = QuestionType.DECISION
     constraints: list[BusinessConstraint]
-    success_criteria: list[SuccessCriterion] = Field(min_length=1)
+    # 查证类问题不需要"成功标准"：问的是事实，不是待完成的任务。
+    # 以前这里是 min_length=1，逼着把每个提问都当成任务来表述。
+    success_criteria: list[SuccessCriterion] = Field(default_factory=list)
     related_entities: list[str] = Field(default_factory=list)
     ambiguities: list[str] = Field(default_factory=list)
+
+    @property
+    def needs_solution(self) -> bool:
+        """是否应当生成处置方案。
+
+        只有决策类与巡检类需要方案；查证与诊断类只需要把事实和影响说清楚。
+        """
+        return self.question_type in {QuestionType.DECISION, QuestionType.MONITORING}
 
 
 class AgentPlanStep(BaseModel):

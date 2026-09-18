@@ -57,7 +57,14 @@ class AgentService:
             portfolio = None
             risk_assessments = []
             solution_error: str | None = None
-            if state["run_status"] == "EVIDENCE_READY":
+            goal_spec = state["goal_spec"]
+            # 只有需要方案的问题才生成方案。
+            #
+            # 真实现象：以前无条件走这一步，于是客户问
+            # "B-DAN-20260820-A 批次的三条投诉会影响哪些客户和库存？" 这种查证类问题时，
+            # 也会被附上一套"优先形成高风险事项处置草案"——客户要先知道影响了什么，
+            # 才谈得上要不要处置。为查证类问题生成方案不只是多余，还会把回答的重心带偏。
+            if state["run_status"] == "EVIDENCE_READY" and goal_spec.needs_solution:
                 # 方案生成是整条链路的最后一步，也是唯一不影响事实性结论的模型调用。
                 # 它失败时绝不能连累已经完成的工具调用与证据——真实现象：
                 # 模型多写一个字段（extra_forbidden）就让 10 次调用、6 次工具取证全部作废。
