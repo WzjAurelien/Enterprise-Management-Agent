@@ -46,3 +46,6 @@ vite.config.ts.timestamp-*
 
 # TypeScript 增量编译缓存
 *.tsbuildinfo
+
+# 案例库的人工备份（含历史数据，不入库）
+*.sqlite3.bak-*
