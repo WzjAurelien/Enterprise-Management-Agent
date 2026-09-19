@@ -10,6 +10,7 @@ from maixu_agent.domain.runtime import (
     DemoResetResult,
     DemoSandboxState,
 )
+from maixu_agent.infrastructure.monitoring_repository import OPERATING_SCAN_JOB_KEY
 
 
 class DemoRepository:
@@ -394,8 +395,9 @@ class DemoRepository:
                     SET last_status = NULL, last_mission_no = NULL,
                         last_anomaly_fingerprint = NULL, last_anomaly_count = 0,
                         consecutive_skips = 0
-                    WHERE job_key = 'operating_anomaly_scan'
+                    WHERE job_key = :job_key
                     """
-                )
+                ),
+                {"job_key": OPERATING_SCAN_JOB_KEY},
             )
         return DemoResetResult(simulation_date=baseline, deleted_records=counts)

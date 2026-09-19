@@ -1,10 +1,14 @@
 import { useEffect, useState } from "react";
 
+import { api } from "@/api/client";
 import type {
   AgentInvestigationResult,
+  DemoActionRun,
   MissionTimelineResponse,
 } from "@/api/types";
 import { EmptyState, LoadingRows, ToneChip } from "@/components/ui/Card";
+import { useAsyncData, useChannel } from "@/hooks/useChannel";
+import { BusinessAnswerText } from "./BusinessAnswerText";
 import { TimelineStream } from "./TimelineStream";
 import {
   ACTION_TYPE_LABEL,
@@ -20,15 +24,60 @@ import {
   presentFinding,
 } from "@/lib/format";
 
-type TabKey = "plan" | "findings" | "solutions" | "risk" | "timeline";
+type TabKey = "plan" | "findings" | "solutions" | "risk" | "execution" | "timeline";
 
-const TABS: { key: TabKey; label: string }[] = [
-  { key: "plan", label: "调查计划" },
-  { key: "findings", label: "证据发现" },
-  { key: "solutions", label: "候选方案" },
-  { key: "risk", label: "风险门控" },
-  { key: "timeline", label: "审计时间线" },
-];
+const QUESTION_TYPE_LABEL = {
+  LOOKUP: "事实查证",
+  DIAGNOSIS: "风险诊断",
+  DECISION: "经营决策",
+  MONITORING: "主动巡查",
+} as const;
+
+const SOLUTION_REQUIREMENT_LABEL = {
+  NOT_NEEDED: "不需要完整方案",
+  OPTIONAL: "未要求完整方案",
+  REQUIRED: "需要完整方案",
+} as const;
+
+function buildTabs(
+  result: AgentInvestigationResult | null,
+  showExecution: boolean,
+): { key: TabKey; label: string }[] {
+  const questionType = result?.goal_spec.question_type;
+  const planLabel =
+    questionType === "LOOKUP"
+      ? "查证过程"
+      : questionType === "DIAGNOSIS"
+        ? "分析过程"
+        : questionType === "MONITORING"
+          ? "巡查过程"
+          : "调查计划";
+  const findingLabel =
+    questionType === "LOOKUP"
+      ? "查证结果"
+      : questionType === "DIAGNOSIS"
+        ? "诊断依据"
+        : questionType === "MONITORING"
+          ? "巡查发现"
+          : "证据发现";
+  const requirement = result?.goal_spec.solution_requirement;
+  const solutionLabel =
+    requirement === "NOT_NEEDED"
+      ? "处理方案 · 不需要"
+      : requirement === "OPTIONAL"
+        ? "处理方案 · 未生成"
+        : "处理方案";
+  const riskLabel = requirement === "REQUIRED" ? "风险审批" : "风险审批 · 不适用";
+  const tabs: { key: TabKey; label: string }[] = [
+    { key: "plan", label: planLabel },
+    { key: "findings", label: findingLabel },
+    { key: "solutions", label: solutionLabel },
+    { key: "risk", label: riskLabel },
+  ];
+  if (showExecution) tabs.push({ key: "execution", label: "执行闭环" });
+  tabs.push({ key: "timeline", label: "审计时间线" });
+  return tabs;
+}
 
 export function MissionInspector({
   result,
@@ -44,22 +93,37 @@ export function MissionInspector({
   onOpenEvidence?: (evidenceNo?: string) => void;
 }) {
   const [tab, setTab] = useState<TabKey>(defaultTab);
+  const channel = useChannel();
+  const showExecution = channel.channel === "sandbox";
+  const actions = useAsyncData(
+    () =>
+      result
+        ? api.demoActions(result.mission_no)
+        : Promise.resolve({ mission_no: "", items: [] }),
+    [result?.mission_no, channel.channel],
+    { enabled: showExecution && Boolean(result) },
+  );
+  const tabs = buildTabs(result, showExecution);
 
   useEffect(() => {
     setTab(defaultTab);
   }, [defaultTab]);
 
+  useEffect(() => {
+    if (!showExecution && tab === "execution") setTab("plan");
+  }, [showExecution, tab]);
+
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="relative flex gap-1 border-b border-line px-3 pt-3">
-        {TABS.map((item) => {
+      <div className="relative flex shrink-0 gap-1 overflow-x-auto border-b border-line px-3 pt-3">
+        {tabs.map((item) => {
           const active = tab === item.key;
           return (
             <button
               key={item.key}
               type="button"
               onClick={() => setTab(item.key)}
-              className={`relative rounded-lg px-3 py-2 text-xs transition-colors duration-300 ${
+              className={`relative whitespace-nowrap rounded-lg px-3 py-2 text-xs transition-colors duration-300 ${
                 active ? "text-ink" : "text-muted hover:text-ink"
               }`}
             >
@@ -102,11 +166,305 @@ export function MissionInspector({
               <FindingsView result={result} onOpenEvidence={onOpenEvidence} />
             ) : tab === "solutions" ? (
               <SolutionsView result={result} onOpenEvidence={onOpenEvidence} />
+            ) : tab === "execution" ? (
+              <DemoExecutionView
+                result={result}
+                actions={actions.data?.items ?? []}
+                loading={actions.loading}
+                loadError={actions.error}
+                reload={actions.reload}
+              />
             ) : (
               <RiskView result={result} />
             )}
           </div>
       </div>
+    </div>
+  );
+}
+
+const DEMO_ACTION_STATUS_LABEL: Record<string, string> = {
+  PENDING_APPROVAL: "等待审批",
+  APPROVED: "审批通过",
+  EXECUTED: "已执行，待复验",
+  VERIFIED: "复验通过",
+  VERIFICATION_FAILED: "复验未通过",
+  REJECTED: "已拒绝",
+};
+
+function findProductionBatch(result: AgentInvestigationResult): string {
+  const related = result.goal_spec.related_entities.find((item) => /^B-[A-Z0-9-]+$/i.test(item));
+  if (related) return related;
+  for (const observation of result.observations) {
+    const records = (observation.output.records ?? observation.output.lines) as
+      | Record<string, unknown>[]
+      | undefined;
+    for (const record of records ?? []) {
+      const value = record.production_batch_no;
+      if (typeof value === "string" && value) return value;
+    }
+  }
+  return "";
+}
+
+function DemoExecutionView({
+  result,
+  actions,
+  loading,
+  loadError,
+  reload,
+}: {
+  result: AgentInvestigationResult;
+  actions: DemoActionRun[];
+  loading: boolean;
+  loadError: Error | null;
+  reload: () => void;
+}) {
+  const [batchNo, setBatchNo] = useState(() => findProductionBatch(result));
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const executable = (result.solution_portfolio?.candidates ?? []).flatMap((candidate) =>
+    candidate.actions.flatMap((action, actionIndex) =>
+      action.action_type === "INVENTORY_HOLD_DRAFT" ||
+      action.action_type === "QUALITY_REINSPECTION_DRAFT"
+        ? [{ candidate, action, actionIndex }]
+        : [],
+    ),
+  );
+
+  useEffect(() => {
+    setBatchNo(findProductionBatch(result));
+  }, [result]);
+
+  const mutate = async (key: string, operation: () => Promise<unknown>) => {
+    setBusy(key);
+    setError(null);
+    try {
+      await operation();
+      reload();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  if (loading && !actions.length) return <LoadingRows rows={4} />;
+  if (loadError) {
+    return <EmptyState title="执行闭环暂不可用" description={loadError.message} />;
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-xl border border-accent-line/25 bg-accent/[0.05] p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-ink">演示沙盒执行</h3>
+            <p className="mt-1 text-xs leading-relaxed text-muted">
+              真实连接保持只读；这里用于验收风险判级、人工审批、幂等执行和数据库结果复验。
+            </p>
+          </div>
+          <ToneChip label="仅演示数据" tone="warn" />
+        </div>
+      </div>
+
+      {!actions.length ? (
+        executable.length ? (
+          <div className="space-y-3">
+            <label className="block text-xs text-muted">
+              目标生产批次
+              <input
+                value={batchNo}
+                onChange={(event) => setBatchNo(event.target.value)}
+                className="mt-1.5 w-full rounded-lg border border-line bg-canvas-alt px-3 py-2 text-sm text-ink outline-none focus:border-accent-line"
+                placeholder="例如 B-DAN-20260820-A"
+              />
+            </label>
+            {executable.map(({ candidate, action, actionIndex }) => (
+              <div
+                key={`${candidate.solution_key}:${actionIndex}`}
+                className="rounded-xl border border-line bg-surface-sunken p-4"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="text-sm font-semibold text-ink">{action.title}</div>
+                    <p className="mt-1 text-xs leading-relaxed text-muted">{action.description}</p>
+                  </div>
+                  <ToneChip label={ACTION_TYPE_LABEL[action.action_type] ?? action.action_type} tone="risk" />
+                </div>
+                <button
+                  type="button"
+                  disabled={!batchNo.trim() || busy !== null}
+                  onClick={() =>
+                    void mutate(`create:${actionIndex}`, () =>
+                      api.createDemoAction(result.mission_no, {
+                        solution_key: candidate.solution_key,
+                        action_index: actionIndex,
+                        production_batch_no: batchNo.trim(),
+                      }),
+                    )
+                  }
+                  className="btn-primary mt-3 px-4 py-2 text-xs disabled:opacity-45"
+                >
+                  {busy === `create:${actionIndex}` ? "正在提交…" : "提交风险审批"}
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <EmptyState
+            title="当前方案没有可执行动作"
+            description="演示沙盒只执行质量复检和批次冻结；其他建议仍保留为业务草案。"
+          />
+        )
+      ) : (
+        actions.map((action) => (
+          <DemoActionCard
+            key={action.action_id}
+            action={action}
+            busy={busy}
+            mutate={mutate}
+          />
+        ))
+      )}
+
+      {error ? (
+        <p className="rounded-lg border border-signal-danger/25 bg-signal-danger-soft px-3 py-2 text-xs text-signal-danger">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function DemoActionCard({
+  action,
+  busy,
+  mutate,
+}: {
+  action: DemoActionRun;
+  busy: string | null;
+  mutate: (key: string, operation: () => Promise<unknown>) => Promise<void>;
+}) {
+  const before = action.before_snapshot ?? {};
+  const after = action.after_snapshot ?? {};
+  const verification = action.verification_snapshot ?? {};
+  const criteria = Array.isArray(verification.criteria)
+    ? (verification.criteria as { criterion: string; passed: boolean; actual: unknown }[])
+    : [];
+  const approvedCodes = new Set(action.approvals.map((item) => item.approver_employee_code));
+  const operationKey = `${action.action_id}:${action.action_status}`;
+
+  return (
+    <div className="rounded-xl border border-line bg-surface-sunken p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-bold text-ink">{action.action_title}</div>
+          <div className="mt-1 text-xs text-muted">
+            {action.action_no} · 批次 {action.target_reference}
+          </div>
+        </div>
+        <div className="flex gap-2">
+          <ToneChip label={action.risk_level} tone={action.risk_level === "L3" ? "risk" : "warn"} />
+          <ToneChip
+            label={DEMO_ACTION_STATUS_LABEL[action.action_status] ?? action.action_status}
+            tone={action.action_status === "VERIFIED" ? "ok" : action.action_status === "REJECTED" ? "risk" : "warn"}
+          />
+        </div>
+      </div>
+
+      <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+        <Meta label="审批要求" value={`${action.required_approvals} 人`} />
+        <Meta label="已批准" value={`${action.approval_count} 人`} />
+        <Meta label="证据" value={`${action.evidence_numbers.length} 条`} />
+      </div>
+
+      {action.action_status === "PENDING_APPROVAL" ? (
+        <div className="mt-4 flex flex-wrap gap-2">
+          {!approvedCodes.has("E401") ? (
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() =>
+                void mutate(`${operationKey}:quality`, () =>
+                  api.approveDemoAction(action.action_id, "E401"),
+                )
+              }
+              className="btn-primary px-3 py-2 text-xs disabled:opacity-45"
+            >
+              质量经理审批
+            </button>
+          ) : null}
+          {!approvedCodes.has("E001") && action.required_approvals === 2 ? (
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() =>
+                void mutate(`${operationKey}:management`, () =>
+                  api.approveDemoAction(action.action_id, "E001"),
+                )
+              }
+              className="btn-secondary px-3 py-2 text-xs disabled:opacity-45"
+            >
+              总经理审批
+            </button>
+          ) : null}
+        </div>
+      ) : action.action_status === "APPROVED" ? (
+        <button
+          type="button"
+          disabled={busy !== null}
+          onClick={() =>
+            void mutate(`${operationKey}:execute`, () =>
+              api.executeDemoAction(
+                action.action_id,
+                globalThis.crypto?.randomUUID?.() ?? `demo-${Date.now()}-${action.action_id}`,
+              ),
+            )
+          }
+          className="btn-primary mt-4 px-4 py-2 text-xs disabled:opacity-45"
+        >
+          执行批准动作
+        </button>
+      ) : action.action_status === "EXECUTED" ? (
+        <button
+          type="button"
+          disabled={busy !== null}
+          onClick={() =>
+            void mutate(`${operationKey}:verify`, () => api.verifyDemoAction(action.action_id))
+          }
+          className="btn-primary mt-4 px-4 py-2 text-xs disabled:opacity-45"
+        >
+          重新读取数据库并复验
+        </button>
+      ) : null}
+
+      {action.after_snapshot ? (
+        <div className="mt-4 grid gap-2 border-t border-line pt-4 sm:grid-cols-2">
+          <Meta
+            label="可用库存变化"
+            value={`${String(before.available_qty ?? "—")} → ${String(after.available_qty ?? "—")}`}
+          />
+          <Meta
+            label="冻结库存批次"
+            value={`${String(after.held_lot_count ?? 0)} / ${String(after.lot_count ?? 0)}`}
+          />
+        </div>
+      ) : null}
+
+      {criteria.length ? (
+        <div className="mt-4 space-y-2 border-t border-line pt-4">
+          <div className="label">结果复验</div>
+          {criteria.map((item) => (
+            <div key={item.criterion} className="flex items-center justify-between gap-3 text-xs">
+              <span className="text-ink-soft">{item.criterion}</span>
+              <span className={item.passed ? "text-signal-ok" : "text-signal-danger"}>
+                {item.passed ? "通过" : "未通过"} · {String(item.actual)}
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -138,7 +496,7 @@ function LivePlanView({ timeline }: { timeline: MissionTimelineResponse }) {
       <div className="rounded-xl border border-accent-line/20 bg-accent/[0.045] p-4">
         <div className="text-sm font-semibold text-ink">调查计划</div>
         <p className="mt-2 text-sm leading-relaxed text-ink-soft">
-          {String(planEvent.details.summary ?? "计划已生成，正在等待执行。")}
+          将按以下步骤核对业务数据，取得新证据时会自动调整。
         </p>
       </div>
       <div className="space-y-2">
@@ -171,17 +529,20 @@ function LivePlanView({ timeline }: { timeline: MissionTimelineResponse }) {
 
 function PlanView({ result }: { result: AgentInvestigationResult }) {
   const plan = result.plan;
+  const questionTypeLabel = QUESTION_TYPE_LABEL[result.goal_spec.question_type] ?? "经营问题";
+  const solutionRequirementLabel =
+    SOLUTION_REQUIREMENT_LABEL[result.goal_spec.solution_requirement] ?? "待判断";
   return (
     <div className="space-y-5">
       <div className="rounded-xl border border-line bg-surface-sunken p-4">
         <div className="mb-2 flex items-center justify-between">
-          <span className="label">Plan v{result.plan_version}</span>
+          <span className="label">调查计划 v{result.plan_version}</span>
           <ToneChip
             label={plan.change_reason ? "因新证据重规划" : "初始计划"}
             tone={plan.change_reason ? "warn" : "idle"}
           />
         </div>
-        <p className="text-xs leading-relaxed text-ink-soft">{plan.summary}</p>
+        <p className="whitespace-pre-line text-sm leading-relaxed text-ink-soft">{plan.summary}</p>
         {plan.change_reason ? (
           <p className="mt-3 rounded-lg border border-signal-warn/20 bg-signal-warn-soft px-3 py-2.5 text-xs leading-relaxed text-signal-warn">
             变更原因：{plan.change_reason}
@@ -211,24 +572,25 @@ function PlanView({ result }: { result: AgentInvestigationResult }) {
             <div className="mt-2.5 flex flex-wrap items-center gap-2 pl-7">
               {step.tool_name ? (
                 <span className="chip border-line bg-canvas-alt text-ink-soft">
-                  {TOOL_LABEL[step.tool_name] ?? step.tool_name}
+                  数据来源：{TOOL_LABEL[step.tool_name] ?? "业务数据"}
                 </span>
               ) : null}
               {step.depends_on.length ? (
-                <span className="text-2xs font-medium uppercase tracking-[0.08em] text-muted">
-                  depends_on: {step.depends_on.join(", ")}
+                <span className="text-2xs text-muted">
+                  在前置业务信息核对完成后进行
                 </span>
-              ) : (
-                <span className="text-2xs font-medium uppercase tracking-[0.08em] text-muted">
-                  无前置依赖
-                </span>
-              )}
+              ) : null}
             </div>
           </div>
         ))}
       </div>
 
       <div className="grid grid-cols-2 gap-3">
+        <Meta label="本次问题类型" value={questionTypeLabel} />
+        <Meta
+          label="方案判断"
+          value={`${solutionRequirementLabel}。${result.goal_spec.solution_reason}`}
+        />
         <Meta label="目标识别实体" value={result.goal_spec.related_entities.join("、") || "—"} />
         <Meta label="待确认歧义" value={result.goal_spec.ambiguities.join("；") || "—"} />
       </div>
@@ -274,9 +636,9 @@ function FindingsView({
         </div>
       </div>
 
-      <p className="rounded-xl border border-line bg-surface-sunken p-4 text-sm leading-relaxed text-ink">
+      <BusinessAnswerText className="rounded-xl border border-line bg-surface-sunken p-4 text-sm leading-relaxed text-ink">
         {answer.summary}
-      </p>
+      </BusinessAnswerText>
 
       <div className="space-y-2.5">
         {answer.findings.map((finding, index) => {
@@ -288,6 +650,18 @@ function FindingsView({
             >
               <div className="mb-3 flex flex-wrap items-center gap-2">
                 <ToneChip label={DOMAIN_LABEL[finding.domain] ?? finding.domain} tone="info" />
+                <ToneChip
+                  label={
+                    finding.role === "RESOLUTION"
+                      ? "对象定位"
+                      : finding.role === "SUPPORTING"
+                        ? "补充证据"
+                        : finding.role === "FACT"
+                          ? "已核事实"
+                          : "经营风险"
+                  }
+                  tone={finding.role === "RISK" || !finding.role ? "risk" : "idle"}
+                />
                 {finding.evidence_numbers.map((evidenceNo) => (
                   <button
                     key={evidenceNo}
@@ -358,6 +732,38 @@ function SolutionsView({
 }) {
   const portfolio = result.solution_portfolio;
   if (!portfolio) {
+    if (result.goal_spec.solution_requirement === "NOT_NEEDED") {
+      return (
+        <div className="rounded-xl border border-signal-ok/30 bg-signal-ok-soft p-5">
+          <div className="mb-3">
+            <ToneChip label="无需候选方案" tone="ok" />
+          </div>
+          <h3 className="text-base font-bold text-ink">此问题不需要候选方案</h3>
+          <p className="mt-2 text-sm leading-relaxed text-ink-soft">
+            {result.goal_spec.solution_reason}
+          </p>
+          <p className="mt-3 border-t border-signal-ok/20 pt-3 text-xs leading-relaxed text-muted">
+            本次交付以事实结论和证据为准，没有待执行动作，也不产生审批项。
+          </p>
+        </div>
+      );
+    }
+    if (result.goal_spec.solution_requirement === "OPTIONAL") {
+      return (
+        <div className="rounded-xl border border-line bg-surface-sunken p-5">
+          <div className="mb-3">
+            <ToneChip label="本次未生成方案" tone="idle" />
+          </div>
+          <h3 className="text-base font-bold text-ink">当前交付不包含多方案比较</h3>
+          <p className="mt-2 text-sm leading-relaxed text-ink-soft">
+            {result.goal_spec.solution_reason}
+          </p>
+          <p className="mt-3 border-t border-line pt-3 text-xs leading-relaxed text-muted">
+            回答中可以包含下一步方向，但没有生成主方案、备选方案或风险审批项。
+          </p>
+        </div>
+      );
+    }
     // 方案生成降级：调查成功、证据可用，只是最后一步模型调用失败。
     // 必须与"尚未生成"区分开，否则会让人误以为整次任务失败。
     if (result.solution_portfolio_error) {
@@ -387,8 +793,8 @@ function SolutionsView({
     }
     return (
       <EmptyState
-        title="暂无候选方案"
-        description="只读调查阶段可能尚未生成方案组合；任务进入 ACTION_PENDING 后会出现多目标比较结果。"
+        title="候选方案尚未完成"
+        description="问题已被判断为需要完整方案，但当前运行尚未返回可用的方案组合。"
       />
     );
   }
@@ -410,28 +816,21 @@ function SolutionsView({
           </p>
         </div>
       ) : null}
-      <div className="border-b border-accent-line/25 bg-accent/[0.055] px-4 py-4">
-        <div className="text-xs font-semibold text-accent">建议采用</div>
-        <h3 className="mt-1 text-lg font-bold leading-snug text-ink">
-          {recommendedCandidate?.title ?? "推荐处理方案"}
-        </h3>
-        <p className="mt-2 text-sm leading-relaxed text-ink-soft">
-          {portfolio.recommendation_reason}
-        </p>
-      </div>
-
-      {orderedCandidates.map((candidate, index) => {
+      {orderedCandidates.map((candidate) => {
         const recommended = candidate.solution_key === portfolio.recommended_solution_key;
         const risk = riskByKey.get(candidate.solution_key);
         return (
           <section
             key={candidate.solution_key}
-            className="border-b border-line px-1 py-6 last:border-b-0"
+            className={`border-b py-6 last:border-b-0 ${
+              recommended
+                ? "border-accent-line/30 bg-accent/[0.045] px-4"
+                : "border-line px-1"
+            }`}
           >
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-muted">
-                {recommended ? "主方案" : `备选方案 ${index}`}
-              </span>
+              <span className="text-xs font-semibold text-muted">候选方案</span>
+              {recommended ? <ToneChip label="推荐" tone="info" /> : null}
               {risk ? (
                 <ToneChip
                   label={DECISION_LABEL[risk.decision] ?? risk.decision}
@@ -441,6 +840,15 @@ function SolutionsView({
             </div>
             <h4 className="mt-2 text-base font-bold leading-snug text-ink">{candidate.title}</h4>
             <p className="mt-2 text-sm leading-relaxed text-muted">{candidate.summary}</p>
+
+            {recommended ? (
+              <div className="mt-4 border-l-2 border-accent-line bg-accent/[0.04] px-3 py-2.5">
+                <div className="text-xs font-semibold text-accent">推荐理由</div>
+                <p className="mt-1 text-sm leading-relaxed text-ink-soft">
+                  {portfolio.recommendation_reason}
+                </p>
+              </div>
+            ) : null}
 
             <div className="mt-5">
               <h5 className="text-sm font-semibold text-ink">执行步骤</h5>
@@ -515,10 +923,18 @@ function SolutionsView({
 
 function RiskView({ result }: { result: AgentInvestigationResult }) {
   if (!result.risk_assessments.length) {
+    if (result.goal_spec.solution_requirement !== "REQUIRED") {
+      return (
+        <EmptyState
+          title="本次无需风险审批"
+          description={`${result.goal_spec.solution_reason} 当前没有待执行方案，因此不进入权限与风险门控。`}
+        />
+      );
+    }
     return (
       <EmptyState
-        title="暂无风险审查记录"
-        description="风险门控在方案生成后执行：模型不能绕过策略，L2/L3 动作必须人工审批。"
+        title="风险审批尚未完成"
+        description="问题需要完整方案，但当前还没有可供风险门控评估的方案。"
       />
     );
   }

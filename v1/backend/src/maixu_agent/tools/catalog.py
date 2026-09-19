@@ -1,4 +1,10 @@
 TOOL_CONTRACTS = {
+    "find_customer_orders": {
+        "input": {"query": "string", "limit": "integer 1..20"},
+        "purpose": (
+            "按客户名称、客户编码或订单号查找客户及相关订单，返回后续调查所需的规范编码。"
+        ),
+    },
     "get_order_fulfillment_risk": {
         "input": {"order_no": "string"},
         "purpose": "查询订单行未交数量、可用库存、缺口、客户和要求交期。",
@@ -14,6 +20,15 @@ TOOL_CONTRACTS = {
     "calculate_production_requirements": {
         "input": {"product_item_code": "string", "production_qty": "number>0"},
         "purpose": "按BOM计算补产所需原料、损耗后需求和物料缺口。",
+    },
+    "get_production_capacity_risk": {
+        "input": {
+            "product_item_code": "string",
+            "required_qty": "number > 0",
+            "required_by_date": "date YYYY-MM-DD",
+            "order_no": "optional string",
+        },
+        "purpose": "核对指定产品在截止日期前的产能、已排任务和剩余可覆盖数量。",
     },
     "get_purchase_arrival_risk": {
         "input": {"item_code": "string", "required_by_date": "YYYY-MM-DD"},

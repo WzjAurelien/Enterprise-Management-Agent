@@ -11,12 +11,14 @@ from maixu_agent.domain.agent import (
     AgentPlan,
     AgentPlanStep,
     EvidenceValidation,
+    FindingRole,
     GoalSpec,
     GroundedAnswer,
     GroundedFinding,
     NextActionDecision,
     NextActionType,
     PlanStepType,
+    QuestionType,
     ToolObservation,
 )
 from maixu_agent.domain.missions import MissionRead
@@ -810,3 +812,121 @@ def test_deterministic_answer_derives_severity_from_record() -> None:
 
     assert answer.findings[0].severity == "HIGH"
     assert answer.findings[0].domain == "ORDER"
+
+
+def test_targeted_answer_keeps_only_model_selected_evidence() -> None:
+    """查证/诊断问题不应把全公司扫描中的无关异常塞进回答。"""
+    graph = InvestigationGraph(
+        provider=FixtureModelProvider(),
+        tools=FakeToolRegistry(),
+        repository=FakeRepository(),  # type: ignore[arg-type]
+    )
+    observations = [
+        ToolObservation(
+            step_key="scan_ops",
+            tool_name="scan_operating_anomalies",
+            invocation_no="INV-SCAN",
+            output={
+                "records": [
+                    {
+                        "title": "星港咖啡存在信用风险",
+                        "description": "逾期应收 230000 元",
+                        "domain": "FINANCE",
+                        "severity": "HIGH",
+                        "anomaly_key": "FINANCE:CUS-001",
+                    },
+                    {
+                        "title": "其他客户库存不足",
+                        "description": "缺口 80 箱",
+                        "domain": "INVENTORY",
+                        "severity": "HIGH",
+                        "anomaly_key": "INVENTORY:OTHER",
+                    },
+                ],
+                "evidence": [
+                    {"evidence_no": "EVD-RELEVANT"},
+                    {"evidence_no": "EVD-UNRELATED"},
+                ],
+            },
+        )
+    ]
+    draft = GroundedAnswer(
+        summary="信用风险：高，逾期应收 230000 元。",
+        findings=[
+            GroundedFinding(
+                domain="FINANCE",
+                severity="HIGH",
+                statement="星港咖啡存在信用风险。",
+                evidence_numbers=["EVD-RELEVANT"],
+                recommended_action="核对回款时间。",
+            )
+        ],
+    )
+
+    answer = graph._build_deterministic_answer(
+        observations,
+        draft,
+        QuestionType.DIAGNOSIS,
+    )
+
+    assert [finding.evidence_numbers for finding in answer.findings] == [
+        ["EVD-RELEVANT"]
+    ]
+
+
+def test_resolution_evidence_is_not_promoted_to_business_risk() -> None:
+    graph = InvestigationGraph(
+        provider=FixtureModelProvider(),
+        tools=FakeToolRegistry(),
+        repository=FakeRepository(),  # type: ignore[arg-type]
+    )
+
+    role, severity = graph._finding_metadata(  # noqa: SLF001
+        "find_customer_orders", {"order_no": "SO-1"}
+    )
+
+    assert role == FindingRole.RESOLUTION
+    assert severity == "INFO"
+
+
+def test_capacity_shortage_uses_deterministic_severity() -> None:
+    graph = InvestigationGraph(
+        provider=FixtureModelProvider(),
+        tools=FakeToolRegistry(),
+        repository=FakeRepository(),  # type: ignore[arg-type]
+    )
+
+    role, severity = graph._finding_metadata(  # noqa: SLF001
+        "get_production_capacity_risk",
+        {"capacity_shortage_qty": "80", "required_qty": "200"},
+    )
+
+    assert role == FindingRole.RISK
+    assert severity == "HIGH"
+
+
+def test_evidence_validation_exposes_stop_reason() -> None:
+    graph = InvestigationGraph(
+        provider=FixtureModelProvider(),
+        tools=FakeToolRegistry(),
+        repository=FakeRepository(),  # type: ignore[arg-type]
+    )
+    observation = ToolObservation(
+        step_key="query_order_risk",
+        tool_name="get_order_fulfillment_risk",
+        invocation_no="INV-STOP",
+        output={
+            "lines": [{"order_no": "SO-1", "shortage_qty": "0"}],
+            "evidence": [{"evidence_no": "EVD-STOP"}],
+        },
+    )
+
+    output = graph._validate_evidence(  # noqa: SLF001
+        {
+            "observations": [observation],
+            "stop_reason": "PLANNED_EVIDENCE_COMPLETE",
+        }
+    )
+
+    assert output["validation"].passed
+    assert output["validation"].stop_reason == "PLANNED_EVIDENCE_COMPLETE"

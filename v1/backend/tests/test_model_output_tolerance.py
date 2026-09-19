@@ -13,7 +13,13 @@ from decimal import Decimal
 import pytest
 from pydantic import ValidationError
 
-from maixu_agent.domain.agent import GoalSpec, NextActionDecision, ToolCall
+from maixu_agent.domain.agent import (
+    GoalSpec,
+    NextActionDecision,
+    QuestionType,
+    SolutionRequirement,
+    ToolCall,
+)
 from maixu_agent.domain.decisioning import (
     CandidateSolution,
     ProposedAction,
@@ -78,6 +84,45 @@ def test_model_output_ignores_extra_fields() -> None:
         {**make_candidate(), "extra": 1}
     )
     assert candidate.solution_key == "candidate_a"
+
+
+def test_solution_requirement_is_independent_from_question_type() -> None:
+    """混合问题可以以诊断为主，同时明确要求形成处理方案。"""
+    goal = GoalSpec.model_validate(
+        {
+            **GOAL_SPEC_MINIMAL,
+            "question_type": "DIAGNOSIS",
+            "solution_requirement": "REQUIRED",
+            "solution_reason": "用户在询问风险程度后明确要求给出处置方案。",
+        }
+    )
+
+    assert goal.question_type is QuestionType.DIAGNOSIS
+    assert goal.solution_requirement is SolutionRequirement.REQUIRED
+    assert goal.needs_solution is True
+
+
+def test_legacy_lookup_infers_that_no_solution_is_needed() -> None:
+    """历史结果只有四分类时仍能得到正确方案状态。"""
+    goal = GoalSpec.model_validate(
+        {**GOAL_SPEC_MINIMAL, "question_type": "LOOKUP"}
+    )
+
+    assert goal.solution_requirement is SolutionRequirement.NOT_NEEDED
+    assert goal.needs_solution is False
+
+
+def test_optional_solution_requirement_gets_a_matching_default_reason() -> None:
+    goal = GoalSpec.model_validate(
+        {
+            **GOAL_SPEC_MINIMAL,
+            "question_type": "MONITORING",
+            "solution_requirement": "OPTIONAL",
+        }
+    )
+
+    assert goal.solution_requirement is SolutionRequirement.OPTIONAL
+    assert "未要求形成多套候选方案" in goal.solution_reason
 
 
 def test_portfolio_accepts_the_field_that_broke_production() -> None:

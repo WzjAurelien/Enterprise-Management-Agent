@@ -16,6 +16,7 @@ const NAV = [
 
 export default function AppShell() {
   const location = useLocation();
+  const assistantLayout = location.pathname === "/assistant";
   const channel = useChannel();
   const [menuOpen, setMenuOpen] = useState(false);
   const [showChannelDialog, setShowChannelDialog] = useState(false);
@@ -75,14 +76,23 @@ export default function AppShell() {
         ) : null}
       </header>
 
-      <main className="mx-auto max-w-[86rem] px-4 py-7 sm:px-6">
+      <main
+        className={
+          assistantLayout
+            ? "mx-auto h-[calc(100dvh-3.5rem)] max-w-[86rem] overflow-hidden px-4 sm:px-6"
+            : "mx-auto max-w-[86rem] px-4 py-7 sm:px-6"
+        }
+      >
         {/*
           只做入场淡入，页面立即挂载。
           这里刻意不用 AnimatePresence mode="wait"：它要求"旧页面的退出动画结束"才挂载
           新页面，一旦退出回调丢失，新页面就永不挂载 —— 表现为切换导航后整页空白。
           现在即使动画失效，最坏也只是没有淡入效果，不会空白。
         */}
-        <div key={location.pathname} className="anim-fade">
+        <div
+          key={location.pathname}
+          className={assistantLayout ? "anim-fade h-full" : "anim-fade"}
+        >
           <PageErrorBoundary resetKey={location.pathname}>
             <Outlet />
           </PageErrorBoundary>

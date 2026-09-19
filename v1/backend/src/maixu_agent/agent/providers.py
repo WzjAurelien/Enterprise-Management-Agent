@@ -20,6 +20,8 @@ from maixu_agent.domain.agent import (
     NextActionDecision,
     NextActionType,
     PlanStepType,
+    QuestionType,
+    SolutionRequirement,
     ToolObservation,
 )
 from maixu_agent.domain.missions import MissionRead
@@ -101,6 +103,9 @@ class FixtureModelProvider:
         if self._is_operating_scan(mission):
             return GoalSpec(
                 objective=str(objective),
+                question_type=QuestionType.MONITORING,
+                solution_requirement=SolutionRequirement.REQUIRED,
+                solution_reason="主动巡查任务要求把异常转成可审查的处理路径。",
                 constraints=mission.constraints,
                 success_criteria=mission.success_criteria,
                 related_entities=["COMPANY:MAIXU"],
@@ -352,16 +357,26 @@ class OpenAICompatibleProvider:
         }
         return self._structured_call(
             GoalSpec,
-            "先判断客户在问什么，据此设置 question_type —— 它决定后续流程的轻重：\n"
+            "先判断客户主要在问什么，据此设置 question_type。它只是粗粒度主标签，"
+            "用于决定回答形态、调查预算和工具选择；一个问题可能同时包含多种诉求：\n"
             "LOOKUP 查证：问事实与影响范围，例如“某批次/某订单/某客户/某物料 影响哪些客户、"
             "涉及多少库存、是否够用、什么时候到期”。只需把事实与范围讲清楚，不需要方案。\n"
-            "DIAGNOSIS 诊断：问原因、风险程度或趋势，例如“为什么缺货”“风险有多大”。"
-            "需要给出判断与依据，仍不需要完整处置方案。\n"
+            "DIAGNOSIS 诊断：问原因、风险程度或趋势，例如“为什么缺货”“风险有多大”。\n"
             "DECISION 决策：问该怎么办，例如“怎么调配”“如何在减少报损的前提下处理”。"
-            "只有这一类（以及巡检）需要候选方案与取舍。\n"
             "MONITORING 巡检：主动体检，没有具体提问对象。\n"
             "判断依据是客户想得到什么，而不是话题严重与否：问“影响哪些客户”即使涉及高风险，"
             "仍然是 LOOKUP。\n"
+            "再独立判断 solution_requirement，不得直接从 question_type 推导：\n"
+            "NOT_NEEDED：用户只问事实、范围、能否完成、原因、趋势或风险有多大；即使风险很高，"
+            "也只需先回答问题。\n"
+            "OPTIONAL：用户询问优先级或下一步方向，但没有要求完整方案、备选路径或取舍比较；"
+            "本次给方向性建议，不自动生成多方案组合。\n"
+            "REQUIRED：用户明确要求怎么办、形成处理方案、比较备选、制定执行计划或推进处置。\n"
+            "例如“能否按期交付，缺口和信用风险多大”是 DIAGNOSIS + NOT_NEEDED；"
+            "“风险有多大，应该怎样处理”可以是 DIAGNOSIS + REQUIRED；"
+            "“最近有哪些经营异常”是 MONITORING + OPTIONAL；"
+            "“巡查异常并形成可执行处置方案”是 MONITORING + REQUIRED。\n"
+            "solution_reason 用一句业务语言说明为什么本次需要或不需要完整候选方案。\n"
             "然后提取 objective（一句话复述客户真正想知道什么）、constraints、"
             "related_entities（订单号、批次号、物料编码、客户编码等真实出现的标识），"
             "以及 ambiguities。不要编造事实。\n"
@@ -404,7 +419,18 @@ class OpenAICompatibleProvider:
             "A reference path traverses the prior JSON output with dot-separated object "
             "keys and list indexes; it must resolve to exactly one scalar value. Never "
             "reference outputs from CALCULATE, DECIDE, VERIFY, APPROVE, or REPORT steps, "
-            "because those steps do not produce executable runtime data.",
+            "because those steps do not produce executable runtime data. "
+            "All customer-visible text fields (summary, change_reason, step title and "
+            "description) must use concise Simplified Chinese business language. The plan "
+            "is shown directly to a manager: describe what business question will be checked "
+            "and in what order. Do not mention Agent internals, model reasoning, JSON paths, "
+            "database fields, tool function names, scalar identifiers, fan-out restrictions, "
+            "or implementation limitations in those text fields. Keep technical execution "
+            "details only in tool_name, tool_input, depends_on and expected_output. "
+            "Write summary as one short sentence, for example: "
+            "‘先确认急单的交期与库存缺口，再核对客户信用风险，最后给出能否按期交付的结论。’ "
+            "Use short verb-object step titles such as ‘核对订单交期与缺口’, "
+            "not descriptions of how the system calls tools.",
             prompt,
         )
 
@@ -441,6 +467,18 @@ class OpenAICompatibleProvider:
             "summary 的第一句必须直接回答用户问的那件事，答案本身要具体"
             "（例如用户问“影响哪些客户和库存”，第一句就要点出客户名与物料/数量），"
             "不要用“检查覆盖…”“本次调查发现…”“当前有 N 项问题需要关注”这类话开头。"
+            "summary 必须是 2 至 4 行的结论区，每行只回答一个子问题，行与行之间使用换行符。"
+            "如果用户同时问了“能否按期交付、缺口多大、信用风险多大”，"
+            "summary 必须按这个顺序分行回答："
+            "‘交付判断：能/不能/现有数据不足以确认…’、"
+            "‘履约缺口：…’、‘信用风险：…’。"
+            "不要在 summary 中展开推理过程，详细原因放到 findings；"
+            "findings 只保留直接回答当前问题的证据，即使经营扫描同时返回了其他异常，"
+            "也不得引用与当前客户、订单或问题无关的证据。"
+            "findings 最多保留 6 项，按用户子问题的顺序排列，不要按风险等级重排。"
+            "同一事实同时有综合扫描和明细查询证据时，优先引用信息更完整的明细证据，"
+            "不要把两条重复写成两项 finding。历史案例对照放入 data_gaps 或 next_questions，"
+            "不要占用 summary 的核心结论行。"
             "【按 question_type 决定回答形态】"
             "LOOKUP 查证：客户要的是事实与范围。summary 用完整几句话把“影响了谁、涉及什么"
             "物料与数量、库存是否够、还有哪些关联”讲清楚；findings 只列与该问题直接相关的对象，"
@@ -450,6 +488,8 @@ class OpenAICompatibleProvider:
             "recommended_action 可给方向性建议，不必写成完整方案。"
             "DECISION 决策与 MONITORING 巡检：summary 先给结论与最该先做的事；"
             "findings 覆盖需要处置的问题；recommended_action 写成可执行的下一步。"
+            "是否另行生成完整候选方案由 solution_requirement 决定；不要因为 question_type 是"
+            "MONITORING 或 DECISION，就在事实回答里假装已经生成方案。"
             "数字要带业务单位与对象（例如“星港咖啡逾期应收 23 万元”），不要只给裸数字；"
             "不要写“本次调查发现 N 项…”这类汇报口径，也不要用"
             "“值得注意的是”“综上所述”“总结一下”“一句话概括”这类填充或总结标签；"

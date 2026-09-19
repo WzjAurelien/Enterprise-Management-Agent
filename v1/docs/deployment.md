@@ -47,7 +47,7 @@ lsof -nP -iTCP:5173 -sTCP:LISTEN
 ### 3.1 拉取代码
 
 ```bash
-git clone https://github.com/JIANGXIADADAO/lxywzj.git
+git clone https://github.com/WzjAurelien/Enterprise-Management-Agent.git
 cd lxywzj/v1
 ```
 
@@ -108,7 +108,7 @@ docker compose ps
 docker compose logs --tail=100 mysql
 ```
 
-首次创建数据卷时，`database/init/001-012` 会自动建立业务表、模拟数据、Agent运行结构和演示沙盒。不要在正常更新时执行 `docker compose down -v`，它会删除整个演示数据库。
+首次创建数据卷时，`database/init/001-014` 会自动建立业务表、模拟数据、Agent运行结构、产能数据、演示沙盒和审批执行闭环。不要在正常更新时执行 `docker compose down -v`，它会删除整个演示数据库。
 
 ### 3.5 安装并测试后端
 
@@ -131,10 +131,11 @@ python3.12 -m venv .venv
 ```bash
 curl -sS http://127.0.0.1:8000/health
 curl -sS http://127.0.0.1:8000/api/v1/meta/capabilities
+curl -sS http://127.0.0.1:8000/api/v1/meta/adapter-health
 curl -sS http://127.0.0.1:8000/api/v1/memory/cases?limit=2
 ```
 
-期望结果：健康检查包含 `"status":"ok"`，能力接口的 `agent_mode` 为 `FIXTURE`，案例接口返回虚构历史案例。
+期望结果：健康检查包含 `"status":"ok"`，能力接口的 `agent_mode` 为 `FIXTURE`，适配检查为 `ready: true`，案例接口返回虚构历史案例。
 
 ### 3.6 安装并启动前端
 
@@ -163,6 +164,10 @@ Vite会把 `/api` 和 `/health` 代理到 `127.0.0.1:8000`，一般不需要额�
 5. 任务结束后应看到结论、主方案、备选方案、负责人、时限和完成标准；
 6. 任务中心应能打开该任务的完整时间线与证据；
 7. 再次提出相似问题时，后端会检索案例记忆，但仍重新查询当前数据库。
+8. 对包含 `QUALITY_REINSPECTION_DRAFT` 或 `INVENTORY_HOLD_DRAFT` 的质量任务，打开“执行闭环”页签；前者完成单签，后者分别用质量部和经营管理部审批人双签；
+9. 执行后点击复验，确认页面展示执行前后库存、冻结批次数和逐项通过结果；重复点击执行不应产生第二次业务变更。
+
+真实连接模式不显示写操作页签；上述审批执行只用于本地 `maixu_food` 演示沙盒。
 
 ## 4. 启用 DeepSeek
 
@@ -211,7 +216,7 @@ docker compose up -d mysql
 ./scripts/apply-workflow-schema-docker.sh
 ```
 
-脚本会检测 `005-012` 是否已安装，只补缺失结构，最后运行结构检查。
+脚本会检测 `005-014` 是否已安装，只补缺失结构，最后运行结构检查。
 
 ### 5.3 Homebrew已有本机数据库
 
@@ -236,7 +241,7 @@ cp .env.example .env
 ./scripts/smoke-local.sh
 ```
 
-`bootstrap-local.sh` 会在 `v1/mysql-data/` 创建独立数据目录并安装 `001-012`，不会使用系统或其他项目的MySQL数据目录。之后按照第3.5和3.6节启动后端与前端。
+`bootstrap-local.sh` 会在 `v1/mysql-data/` 创建独立数据目录并安装 `001-014`，不会使用系统或其他项目的MySQL数据目录。之后按照第3.5和3.6节启动后端与前端。
 
 如果启动失败，先看：
 
@@ -319,6 +324,7 @@ lsof -nP -iTCP:8000 -sTCP:LISTEN
 
 ```bash
 ./.venv/bin/pytest backend -q
+./.venv/bin/python backend/scripts/run_competition_evals.py --dry-run
 cd frontend
 npm run build
 cd ..

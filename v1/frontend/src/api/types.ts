@@ -30,6 +30,10 @@ export type PlanStepType =
   | "VERIFY"
   | "REPORT";
 
+export type QuestionType = "LOOKUP" | "DIAGNOSIS" | "DECISION" | "MONITORING";
+
+export type SolutionRequirement = "NOT_NEEDED" | "OPTIONAL" | "REQUIRED";
+
 export type RiskLevel = "L0" | "L1" | "L2" | "L3";
 
 export type ReviewDecision =
@@ -83,6 +87,9 @@ export interface MissionListResponse {
 
 export interface GoalSpec {
   objective: string;
+  question_type: QuestionType;
+  solution_requirement: SolutionRequirement;
+  solution_reason: string;
   constraints: BusinessConstraint[];
   success_criteria: SuccessCriterion[];
   related_entities: string[];
@@ -120,10 +127,12 @@ export interface EvidenceValidation {
   total_claims: number;
   missing_items: string[];
   conflicts: string[];
+  stop_reason?: string | null;
 }
 
 export interface GroundedFinding {
   domain: string;
+  role?: "RESOLUTION" | "FACT" | "RISK" | "SUPPORTING";
   severity: "INFO" | "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
   statement: string;
   evidence_numbers: string[];
@@ -486,6 +495,61 @@ export interface DemoAdvanceResult {
 export interface DemoResetResult {
   simulation_date: string;
   deleted_records: Record<string, number>;
+}
+
+export type DemoActionStatus =
+  | "PENDING_APPROVAL"
+  | "APPROVED"
+  | "EXECUTED"
+  | "VERIFIED"
+  | "VERIFICATION_FAILED"
+  | "REJECTED";
+
+export interface DemoActionApproval {
+  approval_id: number;
+  approver_employee_code: string;
+  approver_name: string;
+  approver_role: string;
+  approver_department: string;
+  decision: "APPROVED" | "REJECTED";
+  comments: string | null;
+  decided_at: string;
+}
+
+export interface DemoActionRun {
+  action_id: number;
+  action_no: string;
+  mission_no: string;
+  action_type: ProposedActionType;
+  action_title: string;
+  target_type: string;
+  target_reference: string;
+  evidence_numbers: string[];
+  risk_level: RiskLevel;
+  review_decision: ReviewDecision;
+  required_approvals: number;
+  approval_count: number;
+  action_status: DemoActionStatus;
+  before_snapshot: Record<string, unknown> | null;
+  after_snapshot: Record<string, unknown> | null;
+  verification_snapshot: Record<string, unknown> | null;
+  execute_idempotency_key: string | null;
+  created_at: string;
+  updated_at: string;
+  executed_at: string | null;
+  verified_at: string | null;
+  approvals: DemoActionApproval[];
+}
+
+export interface DemoActionListResponse {
+  mission_no: string;
+  items: DemoActionRun[];
+}
+
+export interface DemoActionCreateRequest {
+  solution_key: string;
+  action_index: number;
+  production_batch_no: string;
 }
 
 export interface AgentQualitySummary {

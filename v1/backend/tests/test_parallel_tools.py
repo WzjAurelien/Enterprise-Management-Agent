@@ -26,6 +26,8 @@ from maixu_agent.domain.agent import (
     NextActionDecision,
     NextActionType,
     PlanStepType,
+    QuestionType,
+    SolutionRequirement,
 )
 from maixu_agent.domain.missions import MissionRead
 
@@ -170,6 +172,23 @@ class FailingPortfolioProvider(BatchingProvider):
 
     def propose_solutions(self, mission, goal, observations, answer):
         raise ValueError("1 validation error for SolutionPortfolio: extra_forbidden")
+
+
+class DiagnosisOnlyProvider(BatchingProvider):
+    """诊断问题只交付结论与证据，不应进入方案生成。"""
+
+    def understand(self, mission: MissionRead) -> GoalSpec:
+        goal = super().understand(mission)
+        return goal.model_copy(
+            update={
+                "question_type": QuestionType.DIAGNOSIS,
+                "solution_requirement": SolutionRequirement.NOT_NEEDED,
+                "solution_reason": "用户只询问风险程度，没有要求形成处理方案。",
+            }
+        )
+
+    def propose_solutions(self, mission, goal, observations, answer):
+        raise AssertionError("不需要方案的问题不得调用 propose_solutions")
 
 
 class PortfolioProvider(BatchingProvider):
@@ -432,3 +451,22 @@ def test_solution_success_records_portfolio_and_risk() -> None:
     assert result.solution_portfolio.recommended_solution_key == "review_and_coordinate"
     assert len(result.risk_assessments) == 2
     assert repository.decision_packages, "正常路径应当写入决策包"
+
+
+def test_diagnosis_without_solution_requirement_skips_portfolio() -> None:
+    repository = RecordingRepository()
+    provider = DiagnosisOnlyProvider([[("get_sales_trend", {"window_days": 30})]])
+    service = AgentService(
+        provider,
+        ConcurrentToolRegistry(delay=0.01),  # type: ignore[arg-type]
+        repository,  # type: ignore[arg-type]
+    )
+
+    result = service.investigate(make_mission(9))
+
+    assert result.goal_spec.question_type is QuestionType.DIAGNOSIS
+    assert result.goal_spec.solution_requirement is SolutionRequirement.NOT_NEEDED
+    assert result.solution_portfolio is None
+    assert result.risk_assessments == []
+    assert repository.decision_packages == []
+    assert repository.finished[0]["mission_status"] == "COMPLETED"

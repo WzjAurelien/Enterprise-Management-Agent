@@ -39,9 +39,18 @@ def test_low_risk_review_stays_draft_only() -> None:
     assert result.decision == ReviewDecision.DRAFT_ONLY
 
 
-def test_inventory_hold_requires_approval() -> None:
+def test_inventory_hold_requires_dual_approval() -> None:
     result = DeterministicRiskEvaluator().evaluate(
         make_candidate(ProposedActionType.INVENTORY_HOLD_DRAFT), Decimal("1")
+    )
+
+    assert result.risk_level == RiskLevel.L3
+    assert result.decision == ReviewDecision.REQUIRE_DUAL_APPROVAL
+
+
+def test_quality_reinspection_requires_single_approval() -> None:
+    result = DeterministicRiskEvaluator().evaluate(
+        make_candidate(ProposedActionType.QUALITY_REINSPECTION_DRAFT), Decimal("1")
     )
 
     assert result.risk_level == RiskLevel.L2

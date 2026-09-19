@@ -4,6 +4,8 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from maixu_agent.domain.missions import MissionCreate
+from maixu_agent.domain.business_tools import CustomerOrderSearchInput
+from maixu_agent.tools.catalog import TOOL_CONTRACTS
 from maixu_agent.tools.evidence import canonical_json, evidence_hash
 
 SEED_FILE = (
@@ -49,3 +51,14 @@ def test_mission_requires_success_criteria() -> None:
             constraints=[],
             success_criteria=[],
         )
+
+
+def test_customer_order_lookup_is_a_bounded_semantic_tool() -> None:
+    payload = CustomerOrderSearchInput(query="星港咖啡", limit=5)
+
+    assert payload.limit == 5
+    assert "find_customer_orders" in TOOL_CONTRACTS
+    assert TOOL_CONTRACTS["find_customer_orders"]["input"] == {
+        "query": "string",
+        "limit": "integer 1..20",
+    }

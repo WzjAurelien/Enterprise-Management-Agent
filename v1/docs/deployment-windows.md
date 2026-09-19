@@ -28,7 +28,7 @@ npm --version
 
 ```powershell
 Set-Location $HOME\Desktop
-git clone https://github.com/JIANGXIADADAO/lxywzj.git
+git clone https://github.com/WzjAurelien/Enterprise-Management-Agent.git
 Set-Location .\lxywzj\v1
 ```
 
@@ -114,10 +114,11 @@ py -3.12 -m venv .venv
 ```powershell
 curl.exe -sS http://127.0.0.1:8000/health
 curl.exe -sS http://127.0.0.1:8000/api/v1/meta/capabilities
+curl.exe -sS http://127.0.0.1:8000/api/v1/meta/adapter-health
 curl.exe -sS "http://127.0.0.1:8000/api/v1/memory/cases?limit=2"
 ```
 
-预期：健康检查包含 `"status":"ok"`，能力接口的 `agent_mode` 为 `FIXTURE`，案例接口不是报错页面。
+预期：健康检查包含 `"status":"ok"`，能力接口的 `agent_mode` 为 `FIXTURE`，适配检查为 `ready: true`，案例接口不是报错页面。
 
 ## 7. 安装并启动前端
 
@@ -147,6 +148,11 @@ npm run dev
 6. 完成后应看到证据化结论、主方案、备选方案、负责人、时限和完成标准；
 7. 任务中心应能打开对应任务的时间线与证据；
 8. 再问一次相似问题，Agent会检索历史案例，但仍重新查询当前MySQL数据。
+9. 打开一条包含质量复检或库存冻结候选动作的质量任务，在“执行闭环”页签创建动作；
+10. 质量复检使用一名质量审批人；库存冻结分别使用质量经理和总经理完成双签；
+11. 执行并复验，确认页面显示执行前后可用库存、冻结批次数和每条验收标准；使用同一幂等键重试不应重复执行。
+
+上述写操作只允许“演示沙盒”。切换到“真实连接”后不应显示执行闭环写操作。
 
 ## 9. 启用DeepSeek
 
@@ -208,6 +214,18 @@ Set-ExecutionPolicy -Scope Process Bypass
 ```
 
 完成后重新启动后端和前端。
+
+可再执行固定评测集的结构检查；它不会调用模型：
+
+```powershell
+.\.venv\Scripts\python.exe backend\scripts\run_competition_evals.py --dry-run
+```
+
+需要实际回归前5条案例时，先确认后端正在运行，再执行：
+
+```powershell
+.\.venv\Scripts\python.exe backend\scripts\run_competition_evals.py --limit 5
+```
 
 ## 11. 常见问题
 

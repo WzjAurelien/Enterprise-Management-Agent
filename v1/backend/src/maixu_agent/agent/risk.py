@@ -35,7 +35,7 @@ ACTION_RISK_PROFILES = {
         Decimal("0.15"), Decimal("0.10"), Decimal("0.20"), "客户通知草稿"
     ),
     ProposedActionType.QUALITY_REINSPECTION_DRAFT: ActionRiskProfile(
-        Decimal("0.30"), Decimal("0.20"), Decimal("0.35"), "质量复检草案"
+        Decimal("0.45"), Decimal("0.45"), Decimal("0.65"), "质量复检草案"
     ),
     ProposedActionType.PRODUCTION_PLAN_DRAFT: ActionRiskProfile(
         Decimal("0.45"), Decimal("0.30"), Decimal("0.40"), "生产计划草案"
@@ -47,7 +47,7 @@ ACTION_RISK_PROFILES = {
         Decimal("0.55"), Decimal("0.55"), Decimal("0.65"), "跨仓调拨草案"
     ),
     ProposedActionType.INVENTORY_HOLD_DRAFT: ActionRiskProfile(
-        Decimal("0.60"), Decimal("0.65"), Decimal("0.70"), "库存冻结草案"
+        Decimal("0.85"), Decimal("0.80"), Decimal("0.95"), "库存冻结草案"
     ),
 }
 
@@ -91,6 +91,6 @@ class DeterministicRiskEvaluator:
             matched_rules=rules,
             decision_reason=(
                 f"按财务影响、不可逆性、权限敏感度和数据置信度确定为{level.value}；"
-                "当前系统只形成方案草案，不执行任何业务写操作。"
+                "真实企业连接只形成草案；演示沙盒也必须完成对应审批后才能执行。"
             ),
         )

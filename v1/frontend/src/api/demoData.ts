@@ -35,6 +35,11 @@ export const DEMO_CAPABILITIES: SystemCapabilities = {
   model_name: "fixture-order-investigation-v1",
   tools: [
     {
+      name: "find_customer_orders",
+      purpose: "按客户名称、客户编码或订单号查找客户及相关订单，返回后续调查所需的规范编码。",
+      input_schema: { query: "string", limit: "integer 1..20" },
+    },
+    {
       name: "get_order_fulfillment_risk",
       purpose: "查询订单行未交数量、可用库存、缺口、客户和要求交期。",
       input_schema: { order_no: "string" },
@@ -747,6 +752,9 @@ export function buildDemoResult(
     plan_version: planVersion,
     goal_spec: {
       objective: mission.title,
+      question_type: "DECISION",
+      solution_requirement: "REQUIRED",
+      solution_reason: "任务明确要求形成并推进可执行的处理方案。",
       constraints: mission.constraints,
       success_criteria: mission.success_criteria,
       related_entities: isQuality

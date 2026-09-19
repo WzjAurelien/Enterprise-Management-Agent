@@ -17,9 +17,15 @@ Windows首次部署请阅读 [`docs/deployment-windows.md`](docs/deployment-wind
 7. 重新查询经营指标，验收执行结果；
 8. 交付方案、证据、审批、执行和复盘报告。
 
-当前已经完成数据库、标准视图、模拟数据、LangGraph动态调查循环和11个受控经营工具。FastAPI既能接收具体经营任务，也能发起主动经营体检；DeepSeek先生成初始调查方向，随后每取得一次工具观察就重新选择“继续调用工具、重规划或结束”。确定性执行器负责白名单、动态预算、防重复、证据校验、取消与事实输出。调查完成后，大模型生成候选方案，确定性风险评分器给出L0至L3风险等级和审查要求。计划、节点检查点、运行时步骤、工具调用、哈希证据、方案、风险判断和评测指标均写入MySQL审计链。
+当前已经完成数据库、标准视图、模拟数据、LangGraph动态调查循环和13个受控经营工具。FastAPI既能接收具体经营任务，也能发起主动经营体检；DeepSeek先生成初始调查方向，随后根据证据缺口选择“继续调用工具、重规划或结束”。确定性执行器负责白名单、动态预算、防重复、证据校验、停止原因、取消与事实输出。调查完成后，仅当问题确实需要处理方案时，大模型才生成候选方案，确定性风险评分器给出L0至L3风险等级和审查要求。计划、节点检查点、运行时步骤、工具调用、哈希证据、方案、风险判断和评测指标均进入可审计链。
 
-当前能力覆盖订单、库存、采购、生产、物流状态、销售趋势、客户信用、应收、质量信号和质量批次影响追溯。定时巡查默认关闭；启用后每60分钟先执行确定性SQL扫描，异常集合未变化时跳过大模型。真实审批、正式业务执行、多目标Pareto排序和执行后复验仍属于后续阶段，当前系统不会直接修改业务表。
+当前能力覆盖订单、库存、采购、物料、生产产能、物流、销售、客户信用、应收和质量批次追溯。定时巡查默认关闭；启用后每60分钟先执行确定性SQL扫描，异常集合未变化时跳过大模型。真实企业连接始终只读；本地演示沙盒额外支持质量复检草稿与库存冻结两种白名单动作，并完整展示风险复算、单人或双人审批、幂等执行和数据库复验。真实企业审批系统对接、更多正式业务动作和多目标Pareto优化仍属于产品后续阶段。
+
+能力边界按以下三层验收：
+
+- **已实现**：任务理解、动态规划、13个只读工具、证据约束、风险门控、异步运行、增量巡查、独立案例记忆、适配契约检查和固定评测集；
+- **演示可验证**：在 `maixu_food` 沙盒中推进业务日期，并对两种白名单质量动作完成审批、执行和复验；
+- **产品目标**：对接真实企业审批/ERP写接口、扩展动作目录和组织权限，不允许 Agent 绕过企业原有控制直接写业务表。
 
 详细实施方案见 [`docs/solution.md`](docs/solution.md)。
 
@@ -188,7 +194,7 @@ cd v1
 ### 9.2 克隆并配置
 
 ```bash
-git clone https://github.com/JIANGXIADADAO/lxywzj.git
+git clone https://github.com/WzjAurelien/Enterprise-Management-Agent.git
 cd lxywzj/v1
 cp .env.example .env
 ```
@@ -218,7 +224,11 @@ docker compose ps
 003_views.sql               Agent标准只读视图
 004_create_agent_user.sh    Agent只读账号
 005-009                     任务、会话、证据、模型用量和增量巡查结构
-010-012                     任务队列、检查点、评测和演示沙盒
+010_agent_runtime.sql       任务队列、检查点和恢复
+011_agent_memory_and_evals.sql  评测结构
+012_demo_sandbox.sql        演示日期推进沙盒
+013_competition_upgrade.sql 产能数据与竞赛增强
+014_demo_action_loop.sql    演示审批、执行与复验
 ```
 
 等待容器状态变为 `healthy`。初始化脚本只在空数据卷首次启动时执行。
@@ -261,7 +271,9 @@ API入口：
 - 巡查历史：`GET /api/v1/monitoring/operating-scan/runs`
 - 模型用量：`GET /api/v1/metrics/model-usage`
 - Agent质量：`GET /api/v1/metrics/agent-quality`
+- 企业适配检查：`GET /api/v1/meta/adapter-health`
 - 演示沙盒：`GET /api/v1/demo/state`
+- 演示动作闭环：`GET /api/v1/demo/missions/{mission_no}/actions`
 
 ### 9.6 前端联调
 
@@ -331,7 +343,8 @@ docker compose up -d mysql
 | 方法与路径 | 作用 | 是否调用模型 |
 | --- | --- | --- |
 | `GET /health` | 检查FastAPI和MySQL是否可用；部署健康检查使用 | 否 |
-| `GET /api/v1/meta/capabilities` | 返回API版本、当前Provider模式、模型名和11个受控工具说明 | 否 |
+| `GET /api/v1/meta/capabilities` | 返回API版本、当前Provider模式、模型名和13个受控工具说明 | 否 |
+| `GET /api/v1/meta/adapter-health` | 检查企业适配层的6项稳定数据契约，返回缺失字段和是否可运行 | 否 |
 | `GET /api/v1/dashboard/summary` | 返回任务状态数量、活动会话、开放异常、最近任务、巡查配置和模型用量，供首页一次加载 | 否 |
 | `GET /api/v1/metrics/model-usage?limit=20` | 返回累计模型调用、Token、耗时、可选成本和最近运行 | 否 |
 | `GET /api/v1/metrics/agent-quality?limit=100` | 汇总任务成功率、证据覆盖率、计划一致率、降级率、耗时和Token | 否 |
@@ -426,10 +439,12 @@ Worker使用MySQL队列、租约和心跳领取任务；进程中断后其他Wor
 
 | POST路径后缀 | 工具作用 |
 | --- | --- |
+| `/tools/customer-orders` | 按客户名称、客户编码或订单号定位客户及相关订单 |
 | `/tools/order-fulfillment-risk` | 查询订单未交数量、可用库存和履约缺口 |
 | `/tools/inventory-availability` | 查询在库、预留、可用、安全库存和临期数量 |
 | `/tools/expiring-inventory` | 查询指定天数内临期的库存批次 |
 | `/tools/production-requirements` | 按BOM计算生产需求、损耗和物料缺口 |
+| `/tools/production-capacity-risk` | 比较要求日期前的生产需求、可用产能和产能缺口 |
 | `/tools/purchase-arrival-risk` | 判断采购预计到货是否满足业务要求日期 |
 | `/tools/customer-credit-exposure` | 查询信用额度、应收、逾期和超限金额 |
 | `/tools/quality-batch-risk` | 汇总批次投诉、受影响客户和库存风险 |
@@ -483,8 +498,15 @@ API错误统一返回：
 | `GET /api/v1/demo/state` | 读取当前模拟日期、基准日期和最近推进时间 |
 | `POST /api/v1/demo/advance` | 推进1、7或30天；确定性生成每日业务记录；可在完成后立即巡查 |
 | `POST /api/v1/demo/reset` | 删除沙盒生成记录并恢复到基准日期，需要前端二次确认 |
+| `POST /api/v1/demo/missions/{mission_no}/actions` | 从该任务已生成且有证据的候选方案创建白名单演示动作 |
+| `GET /api/v1/demo/missions/{mission_no}/actions` | 查询任务对应的审批、执行和复验状态 |
+| `POST /api/v1/demo/actions/{action_id}/approve` | 由模拟企业授权审批人审批；L3动作要求质量部与管理部双签 |
+| `POST /api/v1/demo/actions/{action_id}/execute` | 携带 `Idempotency-Key` 幂等执行已批准动作 |
+| `POST /api/v1/demo/actions/{action_id}/verify` | 重新读取业务数据并核验动作结果 |
 
 推进请求体为 `{"days": 7, "run_monitoring": true}`。演示写接口只有在 `DEMO_SANDBOX_ENABLED=true` 且数据库名严格为 `maixu_food` 时才开放，真实企业部署必须设为 `false`。生成器以日期作为业务键，同一 `Idempotency-Key` 重试不会重复插入。巡查仍走正常的“SQL预扫描→异常指纹→必要时模型调查”链路。
+
+演示动作只开放 `QUALITY_REINSPECTION_DRAFT` 和 `INVENTORY_HOLD_DRAFT`。后端会重新验证任务、候选方案、证据归属、目标生产批次和风险等级；前端传入的风险或审批结论不被信任。库存冻结为L3双签，质量复检为L2单签。执行接口要求幂等键，复验接口重新查询数据库而不是复用模型文本。
 
 ### 11.9 双层长期记忆
 
@@ -506,3 +528,21 @@ PYTHONPATH=backend/src ./.venv/bin/python scripts/backfill-case-memory.py
 ```
 
 订单余额、库存、应收、销售结果等实时事实禁止写入规则记忆并当作长期有效事实。案例记忆可以保留带任务编号和时间的历史结论，但每轮仍必须重新调用数据库工具确认；任何历史记录都不能替代当前证据。
+
+### 11.10 固定评测集与适配验收
+
+仓库包含40条固定案例，覆盖查询、诊断、决策、巡查、歧义和数据缺口。先检查案例文件，再对当前运行中的后端执行小批量回归：
+
+```bash
+./.venv/bin/python backend/scripts/run_competition_evals.py --dry-run
+./.venv/bin/python backend/scripts/run_competition_evals.py --limit 5
+```
+
+报告包含问题分类准确率、方案需求判断准确率、必需工具召回率、证据覆盖率、意外生成方案率、模型调用数、Token和耗时。企业接入前还应执行：
+
+```bash
+./.venv/bin/python backend/scripts/check_adapter.py
+curl http://127.0.0.1:8000/api/v1/meta/adapter-health
+```
+
+只有适配契约全部通过，才表示核心 Agent 可以读取该企业的数据映射；这不等于任意 MySQL 可以零配置接入。

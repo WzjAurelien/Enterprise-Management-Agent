@@ -13,6 +13,7 @@ import { useMissionResume } from "@/hooks/useMissionResume";
 import { LiveDot } from "@/components/ui/Motion";
 import { EmptyState, LoadingRows, Panel, StatusChip, ToneChip } from "@/components/ui/Card";
 import { EvidenceDrawer } from "@/components/mission/EvidenceDrawer";
+import { BusinessAnswerText } from "@/components/mission/BusinessAnswerText";
 import { MissionProcessDrawer } from "@/components/mission/MissionProcessDrawer";
 import { MissionInspector } from "@/components/mission/MissionInspector";
 import {
@@ -166,7 +167,7 @@ export default function AssistantPage() {
           api.missionTimeline(missionParam).catch(() => null),
         ]);
         if (cancelled) return;
-        setSidebarSection(mission.source_type === "MONITOR" ? "monitoring" : "conversations");
+        setSidebarSection(mission.source_type === "MONITOR" ? "monitoring" : "missions");
         setResolvedMission({
           missionNo: missionParam,
           sessionId: sessionParam ?? "",
@@ -304,9 +305,18 @@ export default function AssistantPage() {
     };
   }, [session, active?.missionNo, active?.sessionId, resolvedMission?.missionNo, resolvedMission?.sessionId]);
 
-  // 运行中显示已耗时；已结束的任务直接显示从创建到完成的时长
+  // 运行中显示已耗时；已结束后优先使用 Agent run 的起止时间。
+  // mission.updated_at 还会被后续审批与复验更新，不能当作调查完成时间。
   const settledDuration = useMemo(() => {
     if (!displayed) return null;
+    const latestRun = displayed.result?.latest_run ?? null;
+    if (latestRun?.started_at && latestRun.completed_at) {
+      const started = Date.parse(latestRun.started_at);
+      const completed = Date.parse(latestRun.completed_at);
+      if (!Number.isNaN(started) && !Number.isNaN(completed)) {
+        return Math.max(completed - started, 0);
+      }
+    }
     const mission = displayed.mission ?? displayed.result?.mission ?? null;
     if (!mission) return null;
     const created = Date.parse(mission.created_at);
@@ -414,7 +424,7 @@ export default function AssistantPage() {
   }, []);
 
   return (
-    <div className="flex h-[100dvh] flex-col">
+    <div className="flex h-full min-h-0 flex-col">
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-line px-6 py-5">
         <div className="min-w-0">
           <h1 className="text-xl font-semibold tracking-tightest text-ink">经营助手</h1>
@@ -905,7 +915,11 @@ function ChatBubble({
               : "border-accent-line/20 bg-accent/[0.045] text-ink"
           }`}
         >
-          <p className="whitespace-pre-wrap">{content}</p>
+          {isUser ? (
+            <p className="whitespace-pre-wrap">{content}</p>
+          ) : (
+            <BusinessAnswerText>{content}</BusinessAnswerText>
+          )}
           {evidenceRefs.length ? (
             <div className="mt-2.5 flex flex-wrap gap-1.5">
               {evidenceRefs.map((evidenceNo) => (
@@ -986,7 +1000,9 @@ function MissionStatusCard({
     PROGRESS_PHASES.findIndex((phase) => phase.key === normalizedPhase),
     0,
   );
-  const priorityFindings = payload?.answer.findings.slice(0, 3) ?? [];
+  const answerFindings = payload?.answer.findings ?? [];
+  const riskFindings = answerFindings.filter((finding) => (finding.role ?? "RISK") === "RISK");
+  const priorityFindings = (riskFindings.length ? riskFindings : answerFindings).slice(0, 3);
   const recommended = payload?.solution_portfolio?.candidates.find(
     (candidate) => candidate.solution_key === payload.solution_portfolio?.recommended_solution_key,
   );
@@ -1057,8 +1073,8 @@ function MissionStatusCard({
           {planEvent ? (
             <div className="mt-5 rounded-xl border border-line bg-surface-sunken p-4">
               <div className="text-sm font-semibold text-ink">调查计划</div>
-              <p className="mt-2 line-clamp-3 text-sm leading-relaxed text-muted">
-                {String(planEvent.details.summary ?? "调查计划已生成。")}
+              <p className="mt-2 text-sm leading-relaxed text-muted">
+                将按以下步骤核对业务数据，取得新证据时会自动调整。
               </p>
               {planSteps.length ? (
                 <ol className="mt-3 flex flex-wrap gap-2">
@@ -1114,12 +1130,14 @@ function MissionStatusCard({
               于是客户问"某批次影响哪些客户和库存"，第一眼看到的永远是
               "当前有 N 项经营问题需要优先关注"，答非所问。
             */}
-            <p className="text-base leading-relaxed text-ink">{payload.answer.summary}</p>
+            <BusinessAnswerText className="text-base leading-relaxed text-ink">
+              {payload.answer.summary}
+            </BusinessAnswerText>
             {priorityFindings.length ? (
               <p className="mt-3 text-xs text-muted">
                 以下 {priorityFindings.length} 项按风险程度排列
-                {payload.answer.findings.length > priorityFindings.length
-                  ? `（共 ${payload.answer.findings.length} 条证据记录）`
+                {riskFindings.length > priorityFindings.length
+                  ? `（共 ${riskFindings.length} 项经营风险）`
                   : ""}
                 。
               </p>
@@ -1205,8 +1223,16 @@ function MissionStatusCard({
           ) : null}
 
           <div className="mt-5 grid grid-cols-1 gap-2 sm:grid-cols-3">
-            <button type="button" onClick={() => onSelectTab("solutions")} className="btn-primary flex h-11 w-full items-center justify-center px-3 text-center text-sm leading-tight">
-              查看处理方案
+            <button
+              type="button"
+              onClick={() => onSelectTab("solutions")}
+              className={`${recommended ? "btn-primary" : "btn-ghost"} flex h-11 w-full items-center justify-center px-3 text-center text-sm leading-tight`}
+            >
+              {payload?.goal_spec.solution_requirement === "NOT_NEEDED"
+                ? "查看方案判断"
+                : payload?.goal_spec.solution_requirement === "OPTIONAL"
+                  ? "查看交付范围"
+                  : "查看处理方案"}
             </button>
             <button type="button" onClick={() => onSelectTab("timeline")} className="btn-ghost flex h-11 w-full items-center justify-center px-3 text-center text-sm leading-tight">
               完整任务详情

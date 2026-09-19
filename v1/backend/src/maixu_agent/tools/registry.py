@@ -1,12 +1,14 @@
 from typing import Any, Protocol
 
 from maixu_agent.domain.business_tools import (
+    CustomerOrderSearchInput,
     CustomerCreditInput,
     ExpiringInventoryInput,
     InventoryAvailabilityInput,
     LogisticsRiskInput,
     OperatingScanInput,
     ProductionRequirementInput,
+    ProductionCapacityRiskInput,
     PurchaseArrivalRiskInput,
     QualityBatchRiskInput,
     SalesTrendInput,
@@ -50,7 +52,13 @@ class ProductionToolRegistry:
         plan_step_id: int | None,
         tool_input: dict[str, Any],
     ) -> dict[str, Any]:
-        if tool_name == "get_order_fulfillment_risk":
+        if tool_name == "find_customer_orders":
+            result = self.business_tools.find_customer_orders(
+                mission_id,
+                CustomerOrderSearchInput.model_validate(tool_input),
+                plan_step_id,
+            )
+        elif tool_name == "get_order_fulfillment_risk":
             result = self.order_risk_tool.run(
                 mission_id=mission_id,
                 plan_step_id=plan_step_id,
@@ -72,6 +80,12 @@ class ProductionToolRegistry:
             result = self.business_tools.production_requirements(
                 mission_id,
                 ProductionRequirementInput.model_validate(tool_input),
+                plan_step_id,
+            )
+        elif tool_name == "get_production_capacity_risk":
+            result = self.business_tools.production_capacity_risk(
+                mission_id,
+                ProductionCapacityRiskInput.model_validate(tool_input),
                 plan_step_id,
             )
         elif tool_name == "get_purchase_arrival_risk":

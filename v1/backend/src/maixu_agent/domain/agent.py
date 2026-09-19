@@ -40,13 +40,10 @@ class NextActionType(str, Enum):
 
 
 class QuestionType(str, Enum):
-    """问题类型：决定这次对话该走多重的流程。
+    """问题的主要表达类型，用于路由、预算和回答组织。
 
-    真实现象：以前没有这个概念，所有问题都被当成"待解决的任务"走完整链路
-    （调查 → 罗列经营问题 → 生成处置方案）。于是客户问
-    "B-DAN-20260820-A 批次的三条投诉会影响哪些客户和库存？" 这种查证类问题时，
-    得到的回答是"当前有两项经营问题需要关注"外加一套处理方案，
-    而不是"影响了哪几个客户、涉及多少库存"。
+    这是粗粒度主标签。一个问题可以同时包含查证、诊断和决策诉求，因此不能用
+    question_type 单独决定是否生成候选方案；方案需求由 SolutionRequirement 表达。
     """
 
     # 查证：问事实与影响范围（哪些客户、多少库存、是否够用）
@@ -57,6 +54,23 @@ class QuestionType(str, Enum):
     DECISION = "DECISION"
     # 巡检：主动体检，没有具体提问对象
     MONITORING = "MONITORING"
+
+
+class SolutionRequirement(str, Enum):
+    """本次交付是否需要完整的多候选方案与风险审查。"""
+
+    NOT_NEEDED = "NOT_NEEDED"
+    OPTIONAL = "OPTIONAL"
+    REQUIRED = "REQUIRED"
+
+
+class FindingRole(str, Enum):
+    """证据在最终交付中的业务角色。"""
+
+    RESOLUTION = "RESOLUTION"
+    FACT = "FACT"
+    RISK = "RISK"
+    SUPPORTING = "SUPPORTING"
 
 
 class GoalSpec(BaseModel):
@@ -71,6 +85,14 @@ class GoalSpec(BaseModel):
     # 问题类型。给默认值而不是必填：旧数据与 fixture 没有这个字段时，
     # 按最通用的 DECISION 处理（仍然给出建议），不会因为缺字段而整次失败。
     question_type: QuestionType = QuestionType.DECISION
+    # 与 question_type 分开：例如“风险有多大，应该怎么办”可以是 DIAGNOSIS +
+    # REQUIRED；“最近有哪些经营异常”可以是 MONITORING + OPTIONAL。
+    solution_requirement: SolutionRequirement = SolutionRequirement.REQUIRED
+    solution_reason: str = Field(
+        default="根据用户对本次交付内容的要求确定方案范围。",
+        min_length=1,
+        max_length=500,
+    )
     constraints: list[BusinessConstraint]
     # 查证类问题不需要"成功标准"：问的是事实，不是待完成的任务。
     # 以前这里是 min_length=1，逼着把每个提问都当成任务来表述。
@@ -78,13 +100,53 @@ class GoalSpec(BaseModel):
     related_entities: list[str] = Field(default_factory=list)
     ambiguities: list[str] = Field(default_factory=list)
 
+    @model_validator(mode="before")
+    @classmethod
+    def infer_legacy_solution_requirement(cls, value: Any) -> Any:
+        """兼容尚未保存独立方案需求字段的历史任务与测试 fixture。"""
+        if not isinstance(value, dict):
+            return value
+        payload = dict(value)
+        if "solution_requirement" not in payload:
+            question_type = payload.get("question_type", QuestionType.DECISION)
+            normalized = (
+                question_type.value
+                if isinstance(question_type, QuestionType)
+                else str(question_type)
+            )
+            payload["solution_requirement"] = (
+                SolutionRequirement.NOT_NEEDED.value
+                if normalized
+                in {QuestionType.LOOKUP.value, QuestionType.DIAGNOSIS.value}
+                else SolutionRequirement.REQUIRED.value
+            )
+        requirement = payload["solution_requirement"]
+        normalized_requirement = (
+            requirement.value
+            if isinstance(requirement, SolutionRequirement)
+            else str(requirement)
+        )
+        if not payload.get("solution_reason"):
+            payload["solution_reason"] = {
+                SolutionRequirement.NOT_NEEDED.value: (
+                    "本次只需回答事实、影响范围或风险程度，不需要比较处理方案。"
+                ),
+                SolutionRequirement.OPTIONAL.value: (
+                    "本次需要给出优先级或下一步方向，但未要求形成多套候选方案。"
+                ),
+                SolutionRequirement.REQUIRED.value: (
+                    "用户明确要求形成可比较的处理路径或执行计划。"
+                ),
+            }.get(
+                normalized_requirement,
+                "根据用户对本次交付内容的要求确定方案范围。",
+            )
+        return payload
+
     @property
     def needs_solution(self) -> bool:
-        """是否应当生成处置方案。
-
-        只有决策类与巡检类需要方案；查证与诊断类只需要把事实和影响说清楚。
-        """
-        return self.question_type in {QuestionType.DECISION, QuestionType.MONITORING}
+        """只有明确要求完整方案时才进入昂贵的方案生成与风险门控。"""
+        return self.solution_requirement == SolutionRequirement.REQUIRED
 
 
 class AgentPlanStep(BaseModel):
@@ -191,12 +253,14 @@ class EvidenceValidation(BaseModel):
     total_claims: int = Field(ge=0)
     missing_items: list[str] = Field(default_factory=list)
     conflicts: list[str] = Field(default_factory=list)
+    stop_reason: str | None = Field(default=None, max_length=120)
 
 
 class GroundedFinding(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     domain: str = Field(min_length=1, max_length=40)
+    role: FindingRole = FindingRole.RISK
     severity: str = Field(pattern=r"^(INFO|LOW|MEDIUM|HIGH|CRITICAL)$")
     statement: str = Field(min_length=1, max_length=1000)
     evidence_numbers: list[str] = Field(min_length=1)

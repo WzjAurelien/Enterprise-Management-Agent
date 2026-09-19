@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from maixu_agent.agent.providers import build_model_provider
+from maixu_agent.adapters.validator import AdapterHealth, validate_adapter
 from maixu_agent.agent.service import AgentService
 from maixu_agent.config import get_settings
 from maixu_agent.domain.agent import AgentInvestigationResult
@@ -20,7 +21,15 @@ from maixu_agent.domain.decisioning import (
     MonitoringRunResult,
     MonitoringRunStatus,
 )
+from maixu_agent.domain.demo_actions import (
+    DemoActionApprovalRequest,
+    DemoActionCreateRequest,
+    DemoActionListResponse,
+    DemoActionRun,
+)
 from maixu_agent.domain.business_tools import (
+    CustomerOrderSearchInput,
+    CustomerOrderSearchResult,
     CustomerCreditInput,
     CustomerCreditResult,
     ExpiringInventoryInput,
@@ -33,6 +42,8 @@ from maixu_agent.domain.business_tools import (
     OperatingScanResult,
     ProductionRequirementInput,
     ProductionRequirementResult,
+    ProductionCapacityRiskInput,
+    ProductionCapacityRiskResult,
     PurchaseArrivalRiskInput,
     PurchaseArrivalRiskResult,
     QualityBatchRiskInput,
@@ -84,6 +95,11 @@ from maixu_agent.infrastructure.dashboard_chart_repository import DashboardChart
 from maixu_agent.infrastructure.mission_repository import MissionRepository
 from maixu_agent.infrastructure.monitoring_repository import MonitoringRepository
 from maixu_agent.infrastructure.demo_repository import DemoRepository
+from maixu_agent.infrastructure.demo_action_repository import (
+    DemoActionConflict,
+    DemoActionNotFound,
+    DemoActionRepository,
+)
 from maixu_agent.infrastructure.case_memory_store import CaseMemoryStore
 from maixu_agent.infrastructure.file_memory_store import FileMemoryStore
 from maixu_agent.infrastructure.runtime_repository import MissionCancelled, RuntimeRepository
@@ -453,6 +469,12 @@ def get_system_capabilities() -> SystemCapabilities:
     )
 
 
+@app.get("/api/v1/meta/adapter-health", response_model=AdapterHealth)
+def get_adapter_health() -> AdapterHealth:
+    """验证企业数据是否满足稳定的 agent_* 接入契约。"""
+    return validate_adapter(get_engine())
+
+
 @app.get("/api/v1/dashboard/charts", response_model=DashboardCharts)
 def get_dashboard_charts() -> DashboardCharts:
     """经营看板图表数据：订单缺口、仓库库存、临期分布、低库存、品类构成。
@@ -524,6 +546,23 @@ def ensure_demo_sandbox() -> DemoRepository:
     return DemoRepository(get_engine())
 
 
+def demo_action_repository() -> DemoActionRepository:
+    ensure_demo_sandbox()
+    return DemoActionRepository(get_engine())
+
+
+def raise_demo_action_error(exc: Exception) -> None:
+    if isinstance(exc, DemoActionNotFound):
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if isinstance(exc, PermissionError):
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    if isinstance(exc, DemoActionConflict):
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if isinstance(exc, ValueError):
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    raise exc
+
+
 @app.get("/api/v1/demo/state", response_model=DemoSandboxState)
 def get_demo_state() -> DemoSandboxState:
     return ensure_demo_sandbox().get_state()
@@ -574,7 +613,143 @@ def advance_demo_sandbox(
 
 @app.post("/api/v1/demo/reset", response_model=DemoResetResult)
 def reset_demo_sandbox() -> DemoResetResult:
-    return ensure_demo_sandbox().reset()
+    repository = ensure_demo_sandbox()
+    action_counts = DemoActionRepository(get_engine()).reset()
+    result = repository.reset()
+    return result.model_copy(
+        update={"deleted_records": {**result.deleted_records, **action_counts}}
+    )
+
+
+@app.post(
+    "/api/v1/demo/missions/{mission_no}/actions",
+    response_model=DemoActionRun,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_demo_action(
+    mission_no: str,
+    payload: DemoActionCreateRequest,
+) -> DemoActionRun:
+    """把 Agent 已提出且有证据的批次动作送入演示审批流。"""
+    mission = get_mission_or_404(mission_no)
+    try:
+        action = demo_action_repository().create_from_mission(
+            mission.mission_id, mission.mission_no, payload
+        )
+    except Exception as exc:  # mapped to stable API status below
+        raise_demo_action_error(exc)
+        raise
+    AgentRepository(get_engine()).record_progress(
+        mission.mission_id,
+        phase="APPROVAL",
+        title="演示动作已提交审批",
+        status="PENDING",
+        summary=(
+            f"{action.action_title} 已绑定批次 {action.target_reference}；"
+            f"需要 {action.required_approvals} 名授权审批人。"
+        ),
+        details={
+            "action_id": action.action_id,
+            "action_no": action.action_no,
+            "action_type": action.action_type.value,
+            "risk_level": action.risk_level.value,
+        },
+    )
+    return action
+
+
+@app.get(
+    "/api/v1/demo/missions/{mission_no}/actions",
+    response_model=DemoActionListResponse,
+)
+def list_demo_actions(mission_no: str) -> DemoActionListResponse:
+    mission = get_mission_or_404(mission_no)
+    return demo_action_repository().list_for_mission(
+        mission.mission_id, mission.mission_no
+    )
+
+
+@app.post(
+    "/api/v1/demo/actions/{action_id}/approve",
+    response_model=DemoActionRun,
+)
+def approve_demo_action(
+    action_id: int,
+    payload: DemoActionApprovalRequest,
+) -> DemoActionRun:
+    try:
+        action = demo_action_repository().approve(action_id, payload)
+    except Exception as exc:
+        raise_demo_action_error(exc)
+        raise
+    mission = get_mission_or_404(action.mission_no)
+    AgentRepository(get_engine()).record_progress(
+        mission.mission_id,
+        phase="APPROVAL",
+        title="演示动作审批已记录",
+        status=payload.decision.value,
+        summary=(
+            f"{payload.approver_employee_code} 已{('批准' if payload.decision.value == 'APPROVED' else '拒绝')}"
+            f"动作 {action.action_no}；当前 {action.approval_count}/{action.required_approvals}。"
+        ),
+        details={"action_id": action.action_id, "action_status": action.action_status.value},
+    )
+    return action
+
+
+@app.post(
+    "/api/v1/demo/actions/{action_id}/execute",
+    response_model=DemoActionRun,
+)
+def execute_demo_action(
+    action_id: int,
+    idempotency_key: str = Header(alias="Idempotency-Key"),
+) -> DemoActionRun:
+    """执行审批通过的白名单动作；相同幂等键只执行一次。"""
+    try:
+        action = demo_action_repository().execute(action_id, idempotency_key)
+    except Exception as exc:
+        raise_demo_action_error(exc)
+        raise
+    mission = get_mission_or_404(action.mission_no)
+    AgentRepository(get_engine()).record_progress(
+        mission.mission_id,
+        phase="EXECUTE",
+        title="演示动作已执行",
+        status="COMPLETED",
+        summary=f"动作 {action.action_no} 已在演示数据库执行，等待结果复验。",
+        details={"action_id": action.action_id, "target": action.target_reference},
+    )
+    return action
+
+
+@app.post(
+    "/api/v1/demo/actions/{action_id}/verify",
+    response_model=DemoActionRun,
+)
+def verify_demo_action(action_id: int) -> DemoActionRun:
+    """重新读取业务数据，比较执行前后指标并确定闭环是否成功。"""
+    try:
+        action = demo_action_repository().verify(action_id)
+    except Exception as exc:
+        raise_demo_action_error(exc)
+        raise
+    mission = get_mission_or_404(action.mission_no)
+    passed = bool((action.verification_snapshot or {}).get("passed"))
+    AgentRepository(get_engine()).record_progress(
+        mission.mission_id,
+        phase="VERIFY",
+        title="演示动作结果已复验",
+        status="COMPLETED" if passed else "FAILED",
+        summary=(
+            f"动作 {action.action_no} 的数据库复验{'通过' if passed else '未通过'}。"
+        ),
+        details={
+            "action_id": action.action_id,
+            "verification": action.verification_snapshot,
+        },
+    )
+    return action
 
 
 @app.get("/api/v1/monitoring/operating-scan", response_model=MonitoringJobConfig)
@@ -702,6 +877,20 @@ def get_mission_evidence(
 
 
 @app.post(
+    "/api/v1/missions/{mission_no}/tools/customer-orders",
+    response_model=CustomerOrderSearchResult,
+)
+def run_customer_order_search_tool(
+    mission_no: str,
+    payload: CustomerOrderSearchInput,
+) -> CustomerOrderSearchResult:
+    mission = get_mission_or_404(mission_no)
+    return BusinessQueryTools(get_engine()).find_customer_orders(
+        mission.mission_id, payload
+    )
+
+
+@app.post(
     "/api/v1/missions/{mission_no}/tools/order-fulfillment-risk",
     response_model=OrderRiskResult,
 )
@@ -751,6 +940,20 @@ def run_production_requirements_tool(
 ) -> ProductionRequirementResult:
     mission = get_mission_or_404(mission_no)
     return BusinessQueryTools(get_engine()).production_requirements(
+        mission.mission_id, payload
+    )
+
+
+@app.post(
+    "/api/v1/missions/{mission_no}/tools/production-capacity-risk",
+    response_model=ProductionCapacityRiskResult,
+)
+def run_production_capacity_risk_tool(
+    mission_no: str,
+    payload: ProductionCapacityRiskInput,
+) -> ProductionCapacityRiskResult:
+    mission = get_mission_or_404(mission_no)
+    return BusinessQueryTools(get_engine()).production_capacity_risk(
         mission.mission_id, payload
     )
 

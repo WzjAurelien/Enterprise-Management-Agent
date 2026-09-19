@@ -18,7 +18,7 @@ Windows合作者请直接使用 [`v1/docs/deployment-windows.md`](v1/docs/deploy
 - Node.js 20或22，以及npm。
 
 ```bash
-git clone https://github.com/JIANGXIADADAO/lxywzj.git
+git clone https://github.com/WzjAurelien/Enterprise-Management-Agent.git
 cd lxywzj/v1
 
 cp .env.example .env

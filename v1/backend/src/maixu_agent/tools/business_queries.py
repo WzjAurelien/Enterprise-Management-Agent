@@ -1,6 +1,9 @@
 from sqlalchemy import Engine
 
 from maixu_agent.domain.business_tools import (
+    CustomerOrderMatch,
+    CustomerOrderSearchInput,
+    CustomerOrderSearchResult,
     CustomerCreditExposure,
     CustomerCreditInput,
     CustomerCreditResult,
@@ -19,6 +22,9 @@ from maixu_agent.domain.business_tools import (
     OperatingScanResult,
     ProductionRequirementInput,
     ProductionRequirementResult,
+    ProductionCapacityRisk,
+    ProductionCapacityRiskInput,
+    ProductionCapacityRiskResult,
     PurchaseArrivalRisk,
     PurchaseArrivalRiskInput,
     PurchaseArrivalRiskResult,
@@ -165,6 +171,125 @@ class BusinessQueryTools:
             evidence=result.evidence,
         )
 
+    def production_capacity_risk(
+        self,
+        mission_id: int,
+        tool_input: ProductionCapacityRiskInput,
+        plan_step_id: int | None = None,
+    ) -> ProductionCapacityRiskResult:
+        result = self.executor.run(
+            mission_id=mission_id,
+            plan_step_id=plan_step_id,
+            tool_name="get_production_capacity_risk",
+            tool_version=TOOL_VERSION,
+            input_payload=tool_input.model_dump(mode="json"),
+            query="""
+                WITH target AS (
+                    SELECT item_id, item_code, item_name
+                    FROM items
+                    WHERE item_code = :product_item_code
+                ),
+                context AS (
+                    SELECT simulation_date FROM v_simulation_context
+                ),
+                capacity AS (
+                    SELECT COALESCE(SUM(
+                        GREATEST(capacity_qty - unavailable_qty, 0)
+                    ), 0) AS gross_capacity_qty
+                    FROM production_capacity_daily calendar
+                    JOIN target ON target.item_id = calendar.item_id
+                    CROSS JOIN context
+                    WHERE calendar.capacity_date BETWEEN context.simulation_date
+                                                     AND :required_by_date
+                ),
+                scheduled AS (
+                    SELECT
+                        COALESCE(SUM(CASE
+                            WHEN :order_no IS NOT NULL AND sales.order_no = :order_no
+                            THEN GREATEST(prod.planned_qty - prod.completed_qty, 0)
+                            ELSE 0 END), 0) AS scheduled_for_order_qty,
+                        COALESCE(SUM(CASE
+                            WHEN :order_no IS NULL OR sales.order_no IS NULL
+                                 OR sales.order_no <> :order_no
+                            THEN GREATEST(prod.planned_qty - prod.completed_qty, 0)
+                            ELSE 0 END), 0) AS other_scheduled_qty
+                    FROM production_orders prod
+                    JOIN target ON target.item_id = prod.product_item_id
+                    LEFT JOIN sales_orders sales
+                      ON sales.sales_order_id = prod.source_sales_order_id
+                    CROSS JOIN context
+                    WHERE prod.order_status IN ('PLANNED', 'RELEASED', 'IN_PROGRESS')
+                      AND prod.planned_end_date BETWEEN context.simulation_date
+                                                    AND :required_by_date
+                )
+                SELECT target.item_code AS product_item_code,
+                       target.item_name AS product_item_name,
+                       :order_no AS order_no,
+                       context.simulation_date AS as_of_date,
+                       :required_by_date AS required_by_date,
+                       GREATEST(DATEDIFF(:required_by_date, context.simulation_date) + 1, 0)
+                           AS days_available,
+                       :required_qty AS required_qty,
+                       capacity.gross_capacity_qty,
+                       scheduled.scheduled_for_order_qty,
+                       scheduled.other_scheduled_qty,
+                       GREATEST(
+                           capacity.gross_capacity_qty
+                           - scheduled.scheduled_for_order_qty
+                           - scheduled.other_scheduled_qty,
+                           0
+                       ) AS unallocated_capacity_qty,
+                       LEAST(
+                           :required_qty,
+                           scheduled.scheduled_for_order_qty
+                           + GREATEST(
+                               capacity.gross_capacity_qty
+                               - scheduled.scheduled_for_order_qty
+                               - scheduled.other_scheduled_qty,
+                               0
+                           )
+                       ) AS coverable_qty,
+                       GREATEST(
+                           :required_qty
+                           - scheduled.scheduled_for_order_qty
+                           - GREATEST(
+                               capacity.gross_capacity_qty
+                               - scheduled.scheduled_for_order_qty
+                               - scheduled.other_scheduled_qty,
+                               0
+                           ),
+                           0
+                       ) AS capacity_shortage_qty,
+                       CASE
+                           WHEN capacity.gross_capacity_qty = 0 THEN 'NO_CAPACITY_CALENDAR'
+                           WHEN scheduled.scheduled_for_order_qty
+                                + GREATEST(
+                                    capacity.gross_capacity_qty
+                                    - scheduled.scheduled_for_order_qty
+                                    - scheduled.other_scheduled_qty,
+                                    0
+                                ) >= :required_qty THEN 'CAPACITY_AVAILABLE'
+                           ELSE 'CAPACITY_SHORTAGE'
+                       END AS capacity_status
+                FROM target CROSS JOIN context CROSS JOIN capacity CROSS JOIN scheduled
+            """,
+            query_params={
+                "product_item_code": tool_input.product_item_code,
+                "required_qty": tool_input.required_qty,
+                "required_by_date": tool_input.required_by_date,
+                "order_no": tool_input.order_no,
+            },
+            evidence_type="PRODUCTION_CAPACITY",
+            source_reference=lambda row: (
+                f"capacity:{row['product_item_code']}:{row['required_by_date']}"
+            ),
+        )
+        return ProductionCapacityRiskResult(
+            invocation_no=result.invocation_no,
+            records=[ProductionCapacityRisk.model_validate(row) for row in result.rows],
+            evidence=result.evidence,
+        )
+
     def purchase_arrival_risk(
         self,
         mission_id: int,
@@ -234,6 +359,81 @@ class BusinessQueryTools:
         return CustomerCreditResult(
             invocation_no=result.invocation_no,
             records=[CustomerCreditExposure.model_validate(row) for row in result.rows],
+            evidence=result.evidence,
+        )
+
+    def find_customer_orders(
+        self,
+        mission_id: int,
+        tool_input: CustomerOrderSearchInput,
+        plan_step_id: int | None = None,
+    ) -> CustomerOrderSearchResult:
+        query = tool_input.query.strip()
+        if not query:
+            raise ValueError("query must contain a customer name, customer code, or order number")
+        result = self.executor.run(
+            mission_id=mission_id,
+            plan_step_id=plan_step_id,
+            tool_name="find_customer_orders",
+            tool_version=TOOL_VERSION,
+            input_payload=tool_input.model_dump(mode="json"),
+            query="""
+                SELECT
+                    c.customer_code,
+                    c.customer_name,
+                    c.customer_type,
+                    c.city,
+                    so.order_no,
+                    so.order_status,
+                    so.order_date,
+                    so.requested_delivery_date,
+                    so.total_amount,
+                    COALESCE(SUM(
+                        GREATEST(soi.ordered_qty - soi.shipped_qty, 0)
+                    ), 0) AS open_qty,
+                    CASE
+                        WHEN c.customer_code = :query OR so.order_no = :query THEN 100
+                        WHEN c.customer_name = :query THEN 95
+                        WHEN c.customer_name LIKE CONCAT(:query, '%') THEN 85
+                        ELSE 70
+                    END AS match_score
+                FROM customers c
+                LEFT JOIN sales_orders so
+                  ON so.customer_id = c.customer_id
+                 AND so.order_status <> 'CANCELLED'
+                LEFT JOIN sales_order_items soi
+                  ON soi.sales_order_id = so.sales_order_id
+                WHERE c.is_active = TRUE
+                  AND (
+                    c.customer_code = :query
+                    OR c.customer_name LIKE CONCAT('%', :query, '%')
+                    OR so.order_no = :query
+                    OR so.order_no LIKE CONCAT('%', :query, '%')
+                  )
+                GROUP BY
+                    c.customer_code, c.customer_name, c.customer_type, c.city,
+                    so.order_no, so.order_status, so.order_date,
+                    so.requested_delivery_date, so.total_amount
+                ORDER BY
+                    match_score DESC,
+                    CASE WHEN so.order_status IN (
+                        'PENDING_APPROVAL', 'CONFIRMED', 'PARTIALLY_SHIPPED'
+                    ) THEN 0 ELSE 1 END,
+                    so.requested_delivery_date DESC,
+                    so.order_no
+                LIMIT :limit
+            """,
+            query_params={"query": query, "limit": tool_input.limit},
+            evidence_type="CUSTOMER_ORDER_MATCH",
+            source_reference=lambda row: (
+                f"sales_order:{row['order_no']}"
+                if row.get("order_no")
+                else f"customer:{row['customer_code']}"
+            ),
+        )
+        return CustomerOrderSearchResult(
+            invocation_no=result.invocation_no,
+            records=[CustomerOrderMatch.model_validate(row) for row in result.rows],
             evidence=result.evidence,
         )
 

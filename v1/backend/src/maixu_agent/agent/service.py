@@ -131,6 +131,18 @@ class AgentService:
                         ),
                         details={"solution_count": len(portfolio.candidates)},
                     )
+            elif state["run_status"] == "EVIDENCE_READY":
+                self._progress(
+                    mission.mission_id,
+                    phase="SOLUTIONS",
+                    title="本次无需生成候选方案",
+                    status="SKIPPED",
+                    summary=goal_spec.solution_reason,
+                    details={
+                        "question_type": goal_spec.question_type.value,
+                        "solution_requirement": goal_spec.solution_requirement.value,
+                    },
+                )
             result = AgentInvestigationResult(
                 mission_no=mission.mission_no,
                 run_status=state["run_status"],
@@ -176,7 +188,11 @@ class AgentService:
                 phase="DELIVER",
                 title="调查结果已交付",
                 status="COMPLETED",
-                summary="最终回答、证据、候选方案与风险结果均已保存。",
+                summary=(
+                    "最终回答、证据、候选方案与风险结果均已保存。"
+                    if portfolio is not None
+                    else "最终回答与证据已保存；本次未生成候选方案或风险审批项。"
+                ),
             )
             return result
         except MissionCancelled:
@@ -248,6 +264,7 @@ class AgentService:
 
     def _build_fallback_portfolio(self, observations) -> SolutionPortfolio:
         domain_by_tool = {
+            "find_customer_orders": "ORDER",
             "get_order_fulfillment_risk": "ORDER",
             "get_inventory_availability": "INVENTORY",
             "get_expiring_inventory": "INVENTORY",

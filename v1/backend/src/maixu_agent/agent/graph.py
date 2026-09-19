@@ -1,6 +1,7 @@
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
 from time import monotonic
 from typing import Any, TypedDict
 
@@ -12,12 +13,15 @@ from maixu_agent.domain.agent import (
     AgentPlan,
     AgentPlanStep,
     EvidenceValidation,
+    FindingRole,
     GoalSpec,
     GroundedAnswer,
     GroundedFinding,
     NextActionDecision,
     NextActionType,
     PlanStepType,
+    QuestionType,
+    SEVERITY_LEVELS,
     ToolObservation,
 )
 from maixu_agent.domain.missions import MissionRead
@@ -44,6 +48,7 @@ class InvestigationState(TypedDict, total=False):
     replan_count: int
     effective_tool_budget: int
     empty_result_streak: int
+    stop_reason: str
     started_monotonic: float
     run_status: str
     resume_after: str
@@ -403,6 +408,7 @@ class InvestigationGraph:
         elapsed = monotonic() - state.get("started_monotonic", monotonic())
         if elapsed >= self.max_elapsed_seconds:
             return {
+                "stop_reason": "TIME_BUDGET_REACHED",
                 "next_action": NextActionDecision(
                     action=NextActionType.FINISH,
                     rationale=(
@@ -413,6 +419,7 @@ class InvestigationGraph:
             }
         if state.get("empty_result_streak", 0) >= self.empty_result_limit:
             return {
+                "stop_reason": "NO_NEW_EVIDENCE",
                 "next_action": NextActionDecision(
                     action=NextActionType.FINISH,
                     rationale="连续查询没有取得新证据，触发停滞熔断并交付现有结论。",
@@ -420,6 +427,7 @@ class InvestigationGraph:
             }
         if tool_call_count >= budget:
             return {
+                "stop_reason": "TOOL_BUDGET_REACHED",
                 "next_action": NextActionDecision(
                     action=NextActionType.FINISH,
                     rationale=(
@@ -427,6 +435,15 @@ class InvestigationGraph:
                         "停止继续扩展调查并验证现有证据。"
                     ),
                 )
+            }
+
+        if self._planned_evidence_complete(state):
+            return {
+                "stop_reason": "PLANNED_EVIDENCE_COMPLETE",
+                "next_action": NextActionDecision(
+                    action=NextActionType.FINISH,
+                    rationale="调查计划要求的业务证据已经取得，直接进入确定性校验。",
+                ),
             }
 
         feedback = list(state.get("selection_feedback", []))
@@ -456,6 +473,11 @@ class InvestigationGraph:
                 )
                 return {
                     "next_action": decision,
+                    **(
+                        {"stop_reason": "MODEL_DETERMINED_SUFFICIENT"}
+                        if decision.action == NextActionType.FINISH
+                        else {}
+                    ),
                     "selection_feedback": feedback,
                 }
             except ValueError as exc:
@@ -476,6 +498,24 @@ class InvestigationGraph:
                     }
                 feedback.append(f"上一个动态选择不可执行：{exc}")
         raise RuntimeError("Tool selection validation loop ended unexpectedly")
+
+    @staticmethod
+    def _planned_evidence_complete(state: InvestigationState) -> bool:
+        """简单查证完成初始计划后直接校验，省去一次无信息增益的模型往返。"""
+        goal = state.get("goal_spec")
+        observations = state.get("observations", [])
+        plan = state.get("plan")
+        if (
+            goal is None
+            or plan is None
+            or not observations
+            or goal.needs_solution
+            or goal.question_type not in {QuestionType.LOOKUP, QuestionType.DIAGNOSIS}
+        ):
+            return False
+        required_tools = {step.tool_name for step in plan.steps if step.tool_name}
+        executed_tools = {item.tool_name for item in observations}
+        return bool(required_tools) and required_tools.issubset(executed_tools)
 
     def _validate_next_action(
         self,
@@ -701,6 +741,7 @@ class InvestigationGraph:
             total_claims=total_claims,
             missing_items=missing_items,
             conflicts=[],
+            stop_reason=state.get("stop_reason"),
         )
         mission = state.get("mission")
         if mission is not None:
@@ -769,7 +810,11 @@ class InvestigationGraph:
                         "Grounded answer cited unknown evidence: "
                         f"{', '.join(sorted(unknown))}"
                     )
-        answer = self._build_deterministic_answer(state["observations"], model_draft)
+        answer = self._build_deterministic_answer(
+            state["observations"],
+            model_draft,
+            state["goal_spec"].question_type,
+        )
         self._progress(
             state["mission"],
             phase="SYNTHESIZE",
@@ -784,8 +829,33 @@ class InvestigationGraph:
         self,
         observations: list[ToolObservation],
         model_draft: GroundedAnswer | None,
+        question_type: QuestionType = QuestionType.DECISION,
     ) -> GroundedAnswer:
         draft_findings = model_draft.findings if model_draft else []
+        # 针对用户的查证/诊断/决策问题，只交付模型明确选中且已通过
+        # 证据编号校验的记录。底层经营扫描可能同时返回全公司异常，
+        # 若全部重建为 findings，一个“某客户急单”问题就会被其他客户、
+        # 库存和质量问题淹没。主动巡查则仍保留全部异常。
+        relevant_evidence_numbers = {
+            evidence_no
+            for finding in draft_findings
+            for evidence_no in finding.evidence_numbers
+        }
+        draft_evidence_order = {
+            evidence_no: index
+            for index, evidence_no in enumerate(
+                dict.fromkeys(
+                    evidence_no
+                    for finding in draft_findings
+                    for evidence_no in finding.evidence_numbers
+                )
+            )
+        }
+        filter_to_current_question = bool(
+            model_draft
+            and relevant_evidence_numbers
+            and question_type != QuestionType.MONITORING
+        )
         # 建议映射有两条通路：
         # 1) evidence_no 精确匹配 —— 模型直接引用了同一个证据编号；
         # 2) 业务实体名匹配 —— 模型引用的证据编号与扫描记录不同，但描述的是同一个
@@ -817,11 +887,20 @@ class InvestigationGraph:
             )
             evidence = observation.output.get("evidence", [])
             for record, evidence_record in zip(records, evidence, strict=False):
-                if has_operating_scan and observation.tool_name != "scan_operating_anomalies":
+                evidence_no = str(evidence_record["evidence_no"])
+                if (
+                    filter_to_current_question
+                    and evidence_no not in relevant_evidence_numbers
+                ):
+                    continue
+                if (
+                    has_operating_scan
+                    and observation.tool_name != "scan_operating_anomalies"
+                    and not filter_to_current_question
+                ):
                     # Company-wide scan records are the primary anomaly findings. Detail
                     # queries enrich their evidence but should not create duplicate INFO rows.
                     continue
-                evidence_no = str(evidence_record["evidence_no"])
                 domain = str(
                     record.get("domain")
                     or self._tool_domain(observation.tool_name)
@@ -863,12 +942,11 @@ class InvestigationGraph:
                         if identity is not None
                         else f"{observation.tool_name}:{business_key}:{evidence_no}"
                     )
+                role, severity = self._finding_metadata(observation.tool_name, record)
                 finding = GroundedFinding(
                         domain=domain,
-                        severity=str(
-                            record.get("severity")
-                            or self._tool_severity(record.get("fulfillment_status"))
-                        ),
+                        role=role,
+                        severity=severity,
                         statement=self._record_statement(
                             observation.tool_name, record
                         ),
@@ -891,10 +969,25 @@ class InvestigationGraph:
                         update={"evidence_numbers": merged_evidence}
                     )
         severity_rank = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
-        findings = sorted(
-            findings_by_key.values(),
-            key=lambda item: (severity_rank.get(item.severity, 5), item.domain, item.statement),
-        )
+        if filter_to_current_question:
+            # 面向某个用户问题时，沿用模型已按子问题组织的证据顺序；
+            # 否则“信用风险”因为等级更高会被强行移到“能否交付”之前。
+            findings = sorted(
+                findings_by_key.values(),
+                key=lambda item: min(
+                    draft_evidence_order.get(evidence_no, 10_000)
+                    for evidence_no in item.evidence_numbers
+                ),
+            )
+        else:
+            findings = sorted(
+                findings_by_key.values(),
+                key=lambda item: (
+                    severity_rank.get(item.severity, 5),
+                    item.domain,
+                    item.statement,
+                ),
+            )
         # 摘要优先用模型写的：它是给客户看的第一句话，写死的模板必然生硬
         # （旧版固定输出"本次调查发现 N 项有数据库证据支持的经营问题…"，
         #  客户看到的是汇报口径而不是回答）。只有在模型没写、或它的数字
@@ -943,8 +1036,13 @@ class InvestigationGraph:
         if not findings:
             return "本次调查没有取得可支撑结论的异常记录，建议换个角度或扩大时间窗口再查一次。"
 
-        top = findings[0]
-        critical = [item for item in findings if item.severity in {"CRITICAL", "HIGH"}]
+        risk_findings = [item for item in findings if item.role == FindingRole.RISK]
+        top = risk_findings[0] if risk_findings else findings[0]
+        critical = [
+            item
+            for item in risk_findings
+            if item.severity in {"CRITICAL", "HIGH"}
+        ]
         domain_labels = {
             "ORDER": "订单履约",
             "INVENTORY": "库存",
@@ -965,12 +1063,12 @@ class InvestigationGraph:
         lead = top.statement.rstrip("。.；; ")
         if critical:
             return (
-                f"{lead}。"
-                f"这是本次{scope}检查中最需要优先处理的一项"
-                f"（共 {len(critical)} 项需优先处理）。"
-                f"建议：{top.recommended_action}"
+                f"结论：{lead}。\n"
+                f"风险程度：这是本次{scope}核查中最需要优先处理的一项"
+                f"（共 {len(critical)} 项需优先处理）。\n"
+                f"下一步：{top.recommended_action}"
             )
-        return f"{lead}。{scope}检查未发现其他高风险问题。"
+        return f"结论：{lead}。\n风险程度：{scope}核查未发现其他高风险问题。"
 
     def _numbers_are_grounded(
         self,
@@ -1017,6 +1115,103 @@ class InvestigationGraph:
         if status in {"PARTIAL", "AT_RISK"}:
             return "MEDIUM"
         return "INFO"
+
+    @staticmethod
+    def _decimal(record: dict[str, Any], key: str) -> Decimal:
+        try:
+            return Decimal(str(record.get(key) or 0))
+        except (ArithmeticError, ValueError):
+            return Decimal("0")
+
+    def _finding_metadata(
+        self, tool_name: str, record: dict[str, Any]
+    ) -> tuple[FindingRole, str]:
+        """用业务数值确定角色与等级，模型只负责解释。"""
+        if tool_name == "find_customer_orders":
+            return FindingRole.RESOLUTION, "INFO"
+        if tool_name == "get_quality_batch_impact":
+            return FindingRole.SUPPORTING, (
+                "HIGH"
+                if str(record.get("severity") or "").upper() in {"HIGH", "CRITICAL"}
+                else "INFO"
+            )
+        if tool_name == "scan_operating_anomalies":
+            severity = str(record.get("severity") or "MEDIUM").upper()
+            return FindingRole.RISK, severity if severity in SEVERITY_LEVELS else "MEDIUM"
+        if tool_name == "get_order_fulfillment_risk":
+            shortage = self._decimal(record, "shortage_qty")
+            open_qty = self._decimal(record, "open_qty")
+            if shortage <= 0:
+                return FindingRole.FACT, "INFO"
+            if open_qty <= 0:
+                return FindingRole.RISK, self._tool_severity(
+                    record.get("fulfillment_status")
+                )
+            ratio = shortage / open_qty if open_qty > 0 else Decimal("1")
+            return FindingRole.RISK, "CRITICAL" if ratio >= Decimal("0.5") else "HIGH"
+        if tool_name == "get_customer_credit_exposure":
+            over = self._decimal(record, "amount_over_limit")
+            overdue = self._decimal(record, "overdue_receivable")
+            limit = self._decimal(record, "credit_limit")
+            if over <= 0 and overdue <= 0:
+                return FindingRole.FACT, "INFO"
+            ratio = over / limit if limit > 0 else Decimal("1")
+            if over >= Decimal("50000") or ratio >= Decimal("0.1"):
+                return FindingRole.RISK, "HIGH"
+            return FindingRole.RISK, "MEDIUM"
+        if tool_name == "get_purchase_arrival_risk":
+            days = int(self._decimal(record, "days_after_required"))
+            if days <= 0:
+                return FindingRole.FACT, "INFO"
+            return FindingRole.RISK, "HIGH" if days >= 7 else "MEDIUM" if days >= 3 else "LOW"
+        if tool_name == "get_logistics_delay_risk":
+            days = int(self._decimal(record, "days_overdue"))
+            if days <= 0:
+                return FindingRole.FACT, "INFO"
+            return FindingRole.RISK, "HIGH" if days >= 7 else "MEDIUM"
+        if tool_name == "calculate_production_requirements":
+            shortage = self._decimal(record, "shortage_qty")
+            required = self._decimal(record, "required_with_waste_qty")
+            if shortage <= 0:
+                return FindingRole.FACT, "INFO"
+            ratio = shortage / required if required > 0 else Decimal("1")
+            return FindingRole.RISK, "HIGH" if ratio >= Decimal("0.25") else "MEDIUM"
+        if tool_name == "get_production_capacity_risk":
+            shortage = self._decimal(record, "capacity_shortage_qty")
+            required = self._decimal(record, "required_qty")
+            if str(record.get("capacity_status")) == "NO_CAPACITY_CALENDAR":
+                return FindingRole.FACT, "LOW"
+            if shortage <= 0:
+                return FindingRole.FACT, "INFO"
+            ratio = shortage / required if required > 0 else Decimal("1")
+            return FindingRole.RISK, "HIGH" if ratio >= Decimal("0.25") else "MEDIUM"
+        if tool_name == "get_inventory_availability":
+            available = self._decimal(record, "available_qty")
+            safety = self._decimal(record, "safety_stock_qty")
+            if available <= 0:
+                return FindingRole.RISK, "HIGH"
+            if available < safety:
+                return FindingRole.RISK, "MEDIUM"
+            return FindingRole.FACT, "INFO"
+        if tool_name == "get_expiring_inventory":
+            days = int(self._decimal(record, "days_to_expiry"))
+            available = self._decimal(record, "available_qty")
+            if available > 0 and days <= 7:
+                return FindingRole.RISK, "HIGH"
+            if available > 0 and days <= 30:
+                return FindingRole.RISK, "MEDIUM"
+            return FindingRole.FACT, "INFO"
+        if tool_name == "get_quality_batch_risk":
+            high = int(self._decimal(record, "high_severity_count"))
+            count = int(self._decimal(record, "complaint_count"))
+            if high > 0 or count >= 3:
+                return FindingRole.RISK, "HIGH"
+            if count > 0:
+                return FindingRole.RISK, "MEDIUM"
+            return FindingRole.FACT, "INFO"
+        if tool_name == "get_sales_trend":
+            return FindingRole.FACT, "INFO"
+        return FindingRole.FACT, self._tool_severity(record.get("fulfillment_status"))
 
     def _record_statement(self, tool_name: str, record: dict[str, Any]) -> str:
         if record.get("title") and record.get("description"):
@@ -1076,6 +1271,7 @@ class InvestigationGraph:
             ("lot_no",),
             ("order_no", "item_code", "line_no"),
             ("purchase_order_no", "item_code", "line_no"),
+            ("order_no",),
             ("anomaly_key",),
             ("production_batch_no",),
         ):
@@ -1188,6 +1384,18 @@ class InvestigationGraph:
 
         unit = value("base_unit", "")
         suffix = f" {unit}" if unit else " 个单位"
+        if tool_name == "find_customer_orders":
+            if record.get("order_no"):
+                return (
+                    f"已将客户名称或订单关键词定位到 {value('customer_name')}"
+                    f"（{value('customer_code')}）的订单 {value('order_no')}：状态 "
+                    f"{value('order_status')}，订单金额 {value('total_amount')} 元，"
+                    f"要求交期 {value('requested_delivery_date')}。"
+                )
+            return (
+                f"已将客户名称定位到 {value('customer_name')}"
+                f"（{value('customer_code')}），当前没有匹配的非取消订单。"
+            )
         if tool_name == "get_order_fulfillment_risk":
             return (
                 f"订单 {value('order_no')} 履约情况：客户 {value('customer_name')}"
@@ -1235,6 +1443,14 @@ class InvestigationGraph:
                 f"{value('component_item_name', value('component_item_code'))} 生产需求："
                 f"含损耗需求 {value('required_with_waste_qty')}{suffix}，当前可用 "
                 f"{value('available_qty')}{suffix}，缺口 {value('shortage_qty')}{suffix}。"
+            )
+        if tool_name == "get_production_capacity_risk":
+            return (
+                f"{value('product_item_name', value('product_item_code'))} 产能核对："
+                f"截至 {value('required_by_date')} 需生产 {value('required_qty')}{suffix}，"
+                f"已为该订单排产 {value('scheduled_for_order_qty')}{suffix}，"
+                f"剩余可调配产能 {value('unallocated_capacity_qty')}{suffix}，"
+                f"产能缺口 {value('capacity_shortage_qty')}{suffix}。"
             )
         if tool_name == "get_quality_batch_impact":
             # 该工具返回两类记录，必须分开渲染，否则会掉进兜底，
@@ -1288,10 +1504,12 @@ class InvestigationGraph:
 
     def _tool_domain(self, tool_name: str) -> str:
         mapping = {
+            "find_customer_orders": "ORDER",
             "get_order_fulfillment_risk": "ORDER",
             "get_inventory_availability": "INVENTORY",
             "get_expiring_inventory": "INVENTORY",
             "calculate_production_requirements": "PRODUCTION",
+            "get_production_capacity_risk": "PRODUCTION",
             "get_purchase_arrival_risk": "SUPPLY_CHAIN",
             "get_customer_credit_exposure": "FINANCE",
             "get_quality_batch_risk": "QUALITY",

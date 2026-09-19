@@ -8,6 +8,9 @@ import type {
   ConversationSession,
   DashboardSummary,
   DemoAdvanceResult,
+  DemoActionCreateRequest,
+  DemoActionListResponse,
+  DemoActionRun,
   DemoResetResult,
   DemoSandboxState,
   MissionEvidenceResponse,
@@ -415,5 +418,47 @@ export const api = {
 
   resetDemoSandbox(): Promise<DemoResetResult> {
     return request<DemoResetResult>(`${BASE}/demo/reset`, { method: "POST" });
+  },
+
+  demoActions(missionNo: string): Promise<DemoActionListResponse> {
+    return request<DemoActionListResponse>(`${BASE}/demo/missions/${missionNo}/actions`);
+  },
+
+  createDemoAction(
+    missionNo: string,
+    payload: DemoActionCreateRequest,
+  ): Promise<DemoActionRun> {
+    return request<DemoActionRun>(`${BASE}/demo/missions/${missionNo}/actions`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  approveDemoAction(
+    actionId: number,
+    approverEmployeeCode: string,
+    decision: "APPROVED" | "REJECTED" = "APPROVED",
+  ): Promise<DemoActionRun> {
+    return request<DemoActionRun>(`${BASE}/demo/actions/${actionId}/approve`, {
+      method: "POST",
+      body: JSON.stringify({
+        approver_employee_code: approverEmployeeCode,
+        decision,
+        comments: "演示沙盒人工审批",
+      }),
+    });
+  },
+
+  executeDemoAction(actionId: number, idempotencyKey: string): Promise<DemoActionRun> {
+    return request<DemoActionRun>(`${BASE}/demo/actions/${actionId}/execute`, {
+      method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
+    });
+  },
+
+  verifyDemoAction(actionId: number): Promise<DemoActionRun> {
+    return request<DemoActionRun>(`${BASE}/demo/actions/${actionId}/verify`, {
+      method: "POST",
+    });
   },
 };

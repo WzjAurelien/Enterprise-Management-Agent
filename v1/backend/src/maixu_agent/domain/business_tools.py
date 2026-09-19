@@ -48,6 +48,30 @@ class ProductionRequirementInput(ToolInput):
     production_qty: Decimal = Field(gt=0)
 
 
+class ProductionCapacityRiskInput(ToolInput):
+    product_item_code: str = Field(min_length=1, max_length=40)
+    required_qty: Decimal = Field(gt=0)
+    required_by_date: date
+    order_no: str | None = Field(default=None, max_length=40)
+
+
+class ProductionCapacityRisk(BaseModel):
+    product_item_code: str
+    product_item_name: str
+    order_no: str | None = None
+    as_of_date: date
+    required_by_date: date
+    days_available: int
+    required_qty: Decimal
+    gross_capacity_qty: Decimal
+    scheduled_for_order_qty: Decimal
+    other_scheduled_qty: Decimal
+    unallocated_capacity_qty: Decimal
+    coverable_qty: Decimal
+    capacity_shortage_qty: Decimal
+    capacity_status: str
+
+
 class MaterialRequirement(BaseModel):
     product_item_code: str
     product_item_name: str
@@ -82,6 +106,25 @@ class PurchaseArrivalRisk(BaseModel):
 
 class CustomerCreditInput(ToolInput):
     customer_code: str = Field(min_length=1, max_length=32)
+
+
+class CustomerOrderSearchInput(ToolInput):
+    query: str = Field(min_length=1, max_length=100)
+    limit: int = Field(default=10, ge=1, le=20)
+
+
+class CustomerOrderMatch(BaseModel):
+    customer_code: str
+    customer_name: str
+    customer_type: str
+    city: str
+    order_no: str | None = None
+    order_status: str | None = None
+    order_date: date | None = None
+    requested_delivery_date: date | None = None
+    total_amount: Decimal | None = None
+    open_qty: Decimal
+    match_score: int = Field(ge=0, le=100)
 
 
 class CustomerCreditExposure(BaseModel):
@@ -214,6 +257,14 @@ class ProductionRequirementResult(BaseModel):
     evidence: list[EvidenceRecord]
 
 
+class ProductionCapacityRiskResult(BaseModel):
+    invocation_no: str
+    tool_name: str = "get_production_capacity_risk"
+    tool_version: str = "1.0.0"
+    records: list[ProductionCapacityRisk]
+    evidence: list[EvidenceRecord]
+
+
 class PurchaseArrivalRiskResult(BaseModel):
     invocation_no: str
     tool_name: str = "get_purchase_arrival_risk"
@@ -227,6 +278,14 @@ class CustomerCreditResult(BaseModel):
     tool_name: str = "get_customer_credit_exposure"
     tool_version: str = "1.0.0"
     records: list[CustomerCreditExposure]
+    evidence: list[EvidenceRecord]
+
+
+class CustomerOrderSearchResult(BaseModel):
+    invocation_no: str
+    tool_name: str = "find_customer_orders"
+    tool_version: str = "1.0.0"
+    records: list[CustomerOrderMatch]
     evidence: list[EvidenceRecord]
 
 

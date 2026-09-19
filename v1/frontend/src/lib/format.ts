@@ -209,6 +209,7 @@ export const STEP_TYPE_LABEL: Record<string, string> = {
 };
 
 export const TOOL_LABEL: Record<string, string> = {
+  find_customer_orders: "客户与订单查找",
   get_order_fulfillment_risk: "订单履约风险",
   get_inventory_availability: "库存可用量",
   get_expiring_inventory: "临期库存",

@@ -4,6 +4,7 @@ import {
   isRouteErrorResponse,
   Navigate,
   RouterProvider,
+  useLocation,
   useRouteError,
 } from "react-router-dom";
 
@@ -71,6 +72,16 @@ function RouteErrorPage() {
   );
 }
 
+function LegacyMissionsRedirect() {
+  const location = useLocation();
+  return (
+    <Navigate
+      to={{ pathname: "/assistant", search: location.search }}
+      replace
+    />
+  );
+}
+
 /**
  * 使用 Hash 路由：构建产物可以直接以静态文件方式打开或任意静态服务器托管，
  * 不需要为前端路由额外配置服务端 fallback。
@@ -98,7 +109,7 @@ const router = createHashRouter([
         ),
       },
       // 任务中心已收敛进经营助手（左侧「任务」分栏），旧链接重定向过去
-      { path: "missions", element: <Navigate to="/assistant" replace /> },
+      { path: "missions", element: <LegacyMissionsRedirect /> },
       {
         path: "monitoring",
         element: (
