@@ -195,7 +195,7 @@ cd v1
 
 ```bash
 git clone https://github.com/WzjAurelien/Enterprise-Management-Agent.git
-cd lxywzj/v1
+cd Enterprise-Management-Agent/v1
 cp .env.example .env
 ```
 

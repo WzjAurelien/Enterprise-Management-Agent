@@ -29,13 +29,13 @@ npm --version
 ```powershell
 Set-Location $HOME\Desktop
 git clone https://github.com/WzjAurelien/Enterprise-Management-Agent.git
-Set-Location .\lxywzj\v1
+Set-Location .\Enterprise-Management-Agent\v1
 ```
 
 已有仓库则执行：
 
 ```powershell
-Set-Location $HOME\Desktop\lxywzj
+Set-Location $HOME\Desktop\Enterprise-Management-Agent
 git status
 git pull --ff-only
 Set-Location .\v1
@@ -93,7 +93,7 @@ docker compose logs --tail=100 mysql
 
 ## 6. 安装并启动后端
 
-仍在 `lxywzj\v1` 目录：
+仍在 `Enterprise-Management-Agent\v1` 目录：
 
 ```powershell
 py -3.12 -m venv .venv
@@ -125,7 +125,7 @@ curl.exe -sS "http://127.0.0.1:8000/api/v1/memory/cases?limit=2"
 再开一个PowerShell：
 
 ```powershell
-Set-Location $HOME\Desktop\lxywzj\v1\frontend
+Set-Location $HOME\Desktop\Enterprise-Management-Agent\v1\frontend
 npm ci
 npm run build
 npm run dev
@@ -184,7 +184,7 @@ curl.exe -sS http://127.0.0.1:8000/api/v1/meta/capabilities
 停止前后端进程后：
 
 ```powershell
-Set-Location $HOME\Desktop\lxywzj
+Set-Location $HOME\Desktop\Enterprise-Management-Agent
 git status
 git pull --ff-only
 Set-Location .\v1

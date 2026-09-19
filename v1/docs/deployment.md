@@ -48,13 +48,13 @@ lsof -nP -iTCP:5173 -sTCP:LISTEN
 
 ```bash
 git clone https://github.com/WzjAurelien/Enterprise-Management-Agent.git
-cd lxywzj/v1
+cd Enterprise-Management-Agent/v1
 ```
 
 已有仓库：
 
 ```bash
-cd lxywzj
+cd Enterprise-Management-Agent
 git status
 git pull --ff-only
 cd v1
@@ -142,7 +142,7 @@ curl -sS http://127.0.0.1:8000/api/v1/memory/cases?limit=2
 另开终端：
 
 ```bash
-cd lxywzj/v1/frontend
+cd Enterprise-Management-Agent/v1/frontend
 npm ci
 npm run build
 npm run dev
@@ -234,7 +234,7 @@ docker compose up -d mysql
 
 ```bash
 brew install mysql@8.4
-cd lxywzj/v1
+cd Enterprise-Management-Agent/v1
 cp .env.example .env
 # 编辑三个本机密码
 ./scripts/bootstrap-local.sh

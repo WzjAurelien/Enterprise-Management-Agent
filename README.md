@@ -19,7 +19,7 @@ Windows合作者请直接使用 [`v1/docs/deployment-windows.md`](v1/docs/deploy
 
 ```bash
 git clone https://github.com/WzjAurelien/Enterprise-Management-Agent.git
-cd lxywzj/v1
+cd Enterprise-Management-Agent/v1
 
 cp .env.example .env
 # 编辑 .env，将三个 replace_with... 示例密码改为仅用于本机开发的密码
