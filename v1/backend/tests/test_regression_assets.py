@@ -31,9 +31,9 @@ def test_adapter_check_script_bootstraps_backend_import_path(tmp_path: Path) -> 
     assert "enterprise adapter contracts" in completed.stdout
 
 
-def test_competition_eval_suite_has_broad_coverage() -> None:
+def test_regression_eval_suite_has_broad_coverage() -> None:
     cases = json.loads(
-        (ROOT / "backend" / "evals" / "competition_cases.json").read_text(
+        (ROOT / "backend" / "evals" / "regression_cases.json").read_text(
             encoding="utf-8"
         )
     )

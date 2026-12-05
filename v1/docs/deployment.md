@@ -324,7 +324,7 @@ lsof -nP -iTCP:8000 -sTCP:LISTEN
 
 ```bash
 ./.venv/bin/pytest backend -q
-./.venv/bin/python backend/scripts/run_competition_evals.py --dry-run
+./.venv/bin/python backend/scripts/run_regression_evals.py --dry-run
 cd frontend
 npm run build
 cd ..

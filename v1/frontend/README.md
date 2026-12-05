@@ -540,8 +540,8 @@ v1/frontend/
 `scripts/cdp-check.mjs` 用 CDP 驱动真实 Chromium 走完整链路（需先 `npm run dev`）：
 
 ```bash
-# 启动一个带调试端口的无头浏览器
-"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" \
+# 使用 PATH 中的 Chromium，或换成当前系统的 Chrome / Edge 命令
+chromium \
   --headless=new --disable-gpu --remote-debugging-port=9222 \
   --user-data-dir=.tmp/cdp-profile about:blank
 

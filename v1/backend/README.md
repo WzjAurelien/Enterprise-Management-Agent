@@ -121,11 +121,11 @@ understand → plan → persist_plan → select_next → execute_selected
 工具重复率、计划对齐率、是否降级、模型调用次数、耗时、Token 与终止原因。
 由 `GET /api/v1/metrics/agent-quality` 汇总。
 
-固定回归集位于 `backend/evals/competition_cases.json`，包含40条查询、诊断、决策、巡查、歧义和数据缺口案例：
+固定回归集位于 `backend/evals/regression_cases.json`，包含40条查询、诊断、决策、巡查、歧义和数据缺口案例：
 
 ```bash
-./.venv/bin/python backend/scripts/run_competition_evals.py --dry-run
-./.venv/bin/python backend/scripts/run_competition_evals.py --limit 5
+./.venv/bin/python backend/scripts/run_regression_evals.py --dry-run
+./.venv/bin/python backend/scripts/run_regression_evals.py --limit 5
 ```
 
 ### 演示沙盒
@@ -194,7 +194,7 @@ cd v1
 ./.venv/bin/python backend/scripts/smoke_backend.py
 ./.venv/bin/python backend/scripts/smoke_tools.py
 ./.venv/bin/python backend/scripts/check_adapter.py
-./.venv/bin/python backend/scripts/run_competition_evals.py --dry-run
+./.venv/bin/python backend/scripts/run_regression_evals.py --dry-run
 ```
 
 覆盖重点：模型输出容错、并行工具执行、DeepSeek 截断恢复、

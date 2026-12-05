@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 
-CASES = Path(__file__).resolve().parents[1] / "evals" / "competition_cases.json"
+CASES = Path(__file__).resolve().parents[1] / "evals" / "regression_cases.json"
 
 
 def request_json(url: str, *, method: str = "GET", payload: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -77,7 +77,7 @@ def average(rows: list[dict[str, Any]], key: str) -> float:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run the competition Agent regression suite.")
+    parser = argparse.ArgumentParser(description="Run the Agent regression suite.")
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
     parser.add_argument("--limit", type=int, default=0, help="0 runs all cases")
     parser.add_argument("--case", action="append", dest="case_ids")

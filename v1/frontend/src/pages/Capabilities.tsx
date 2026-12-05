@@ -8,7 +8,7 @@ import { TOOL_LABEL, formatCompact, formatDuration, formatNumber, formatPercent 
  * 系统能力页：工具契约、模型用量、质量评测。
  *
  * 这些都是"证明这套 Agent 靠谱"的材料，不是客户每天要看的东西。
- * 从客户主路径（看板 / 助手）移到这里，客户界面保持干净，评委切一个入口就能看到深度。
+ * 在独立页面集中展示工具契约、模型用量和质量指标。
  */
 export default function CapabilitiesPage() {
   const channel = useChannel();

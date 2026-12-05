@@ -70,7 +70,7 @@ for migration in \
   "010_agent_runtime.sql:agent_jobs,agent_checkpoints,agent_plan_step_links" \
   "011_agent_memory_and_evals.sql:agent_eval_results" \
   "012_demo_sandbox.sql:demo_sandbox_state,demo_advance_runs,demo_generated_records" \
-  "013_competition_upgrade.sql:production_capacity_daily" \
+  "013_production_capacity.sql:production_capacity_daily" \
   "014_demo_action_loop.sql:demo_action_runs,demo_action_approvals"
 do
   file="${migration%%:*}"

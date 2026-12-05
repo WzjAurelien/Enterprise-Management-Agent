@@ -32,6 +32,8 @@ const info = await ev(`(() => {
 console.log(JSON.stringify(info, null, 2));
 const shot = await send("Page.captureScreenshot", { format: "png" });
 const fs = await import("node:fs");
-fs.writeFileSync("D:/MY_WORKS/WOERKSHOP/lxywzj-ai创业大赛26杭州/.shots/answer-first2.png", Buffer.from(shot.data, "base64"));
+const screenshotDir = new URL("../../../.shots/", import.meta.url);
+fs.mkdirSync(screenshotDir, { recursive: true });
+fs.writeFileSync(new URL("answer-first2.png", screenshotDir), Buffer.from(shot.data, "base64"));
 console.log("截图已保存");
 ws.close(); process.exit(0);

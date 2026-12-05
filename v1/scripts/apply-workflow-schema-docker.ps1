@@ -87,7 +87,7 @@ try {
         @{ File = "010_agent_runtime.sql"; Tables = "agent_jobs,agent_checkpoints,agent_plan_step_links"; Expected = "3" },
         @{ File = "011_agent_memory_and_evals.sql"; Tables = "agent_eval_results"; Expected = "1" },
         @{ File = "012_demo_sandbox.sql"; Tables = "demo_sandbox_state,demo_advance_runs,demo_generated_records"; Expected = "3" },
-        @{ File = "013_competition_upgrade.sql"; Tables = "production_capacity_daily"; Expected = "1" },
+        @{ File = "013_production_capacity.sql"; Tables = "production_capacity_daily"; Expected = "1" },
         @{ File = "014_demo_action_loop.sql"; Tables = "demo_action_runs,demo_action_approvals"; Expected = "2" }
     )
 

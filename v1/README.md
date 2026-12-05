@@ -227,7 +227,7 @@ docker compose ps
 010_agent_runtime.sql       任务队列、检查点和恢复
 011_agent_memory_and_evals.sql  评测结构
 012_demo_sandbox.sql        演示日期推进沙盒
-013_competition_upgrade.sql 产能数据与竞赛增强
+013_production_capacity.sql 生产产能数据
 014_demo_action_loop.sql    演示审批、执行与复验
 ```
 
@@ -534,8 +534,8 @@ PYTHONPATH=backend/src ./.venv/bin/python scripts/backfill-case-memory.py
 仓库包含40条固定案例，覆盖查询、诊断、决策、巡查、歧义和数据缺口。先检查案例文件，再对当前运行中的后端执行小批量回归：
 
 ```bash
-./.venv/bin/python backend/scripts/run_competition_evals.py --dry-run
-./.venv/bin/python backend/scripts/run_competition_evals.py --limit 5
+./.venv/bin/python backend/scripts/run_regression_evals.py --dry-run
+./.venv/bin/python backend/scripts/run_regression_evals.py --limit 5
 ```
 
 报告包含问题分类准确率、方案需求判断准确率、必需工具召回率、证据覆盖率、意外生成方案率、模型调用数、Token和耗时。企业接入前还应执行：

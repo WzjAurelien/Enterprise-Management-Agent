@@ -218,13 +218,13 @@ Set-ExecutionPolicy -Scope Process Bypass
 可再执行固定评测集的结构检查；它不会调用模型：
 
 ```powershell
-.\.venv\Scripts\python.exe backend\scripts\run_competition_evals.py --dry-run
+.\.venv\Scripts\python.exe backend\scripts\run_regression_evals.py --dry-run
 ```
 
 需要实际回归前5条案例时，先确认后端正在运行，再执行：
 
 ```powershell
-.\.venv\Scripts\python.exe backend\scripts\run_competition_evals.py --limit 5
+.\.venv\Scripts\python.exe backend\scripts\run_regression_evals.py --limit 5
 ```
 
 ## 11. 常见问题

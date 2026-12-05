@@ -1,33 +1,53 @@
 # 中小企业经营闭环 Agent
 
-本项目验证一种非侵入式的企业经营数字员工：通过只读方式连接企业现有 MySQL，将订单、库存、客户、采购、生产、质量和财务数据映射为统一经营视图。Agent 不只发现异常，还要理解模糊经营目标、自主制定调查计划、调用受控工具、推动审批和执行，并用处理后的业务数据验证结果。
+**项目状态（v1 / 0.3.0）**。这是一个可本地运行的经营 Agent 原型，已实现经营看板、异步调查、证据追溯、风险门控和巡查。演示沙盒可对质量复检草稿、库存冻结两种动作完成审批、执行和复验。真实企业接入目前仅支持只读调查，正式审批系统、业务写接口和组织权限体系仍待实现。
 
-当前版本以虚构的“麦序食品有限公司”为演示企业。它是一家位于江浙沪的区域型烘焙食品生产与经销企业，拥有一座工厂、两个仓库，并主要服务连锁咖啡、便利店、经销商和酒店客户。
+MySQL 中的业务记录、案例记忆种子和审批演练均来自虚构的麦序食品。默认后端使用 `fixture` Provider 返回预设的模型响应，调查工具仍会查询本地 MySQL。前端离线演示使用内置数据模拟看板、调查进度和结果。验证大模型推理需另行配置 DeepSeek。
 
-## 合作者快速启动
+## 快速启动
 
 Windows合作者请直接使用 [`v1/docs/deployment-windows.md`](v1/docs/deployment-windows.md)，所有命令均为PowerShell，可从零完成Docker MySQL、Python后端、React前端、案例种子、数据库迁移和DeepSeek配置。
 
 完整运行需要两个本地服务：MySQL 8.4 保存模拟业务数据和Agent审计记录，FastAPI提供前端接口。数据库必须运行，但不需要复制任何人的数据库物理目录；仓库中的初始化SQL会自动重建相同的表结构和模拟数据。
 
-环境要求：
+安装以下依赖，并确认端口 `3306`、`8000` 和 `5173` 可用。
 
-- Git；
-- Docker Desktop、OrbStack或其他兼容Docker Compose的运行环境；
-- Python 3.12。
-- Node.js 20或22，以及npm。
+- Git
+- 支持 Docker Compose 的运行环境，或 macOS 上通过 Homebrew 安装的 `mysql@8.4`
+- Python 3.12
+- Node.js 20 或 22，以及 npm
 
 ```bash
 git clone https://github.com/WzjAurelien/Enterprise-Management-Agent.git
 cd Enterprise-Management-Agent/v1
 
 cp .env.example .env
+chmod 600 .env
 # 编辑 .env，将三个 replace_with... 示例密码改为仅用于本机开发的密码
 test -f agent-data/case_memory.sqlite3 || \
   cp agent-data/case_memory.seed.sqlite3 agent-data/case_memory.sqlite3
+```
 
+使用 Docker 启动 MySQL，在 `docker compose ps` 显示 `healthy` 后继续。
+
+```bash
 docker compose up -d mysql
+docker compose ps
+```
 
+macOS 已安装 Homebrew `mysql@8.4` 时，也可以在 `v1` 使用以下启动方式。
+
+```bash
+./scripts/bootstrap-local.sh
+./scripts/apply-workflow-schema-local.sh
+./scripts/smoke-local.sh
+```
+
+初始化只需执行一次。已有本地数据库时，使用 `./scripts/mysql-local.sh start` 启动。
+
+在 `v1` 安装、测试并启动后端。
+
+```bash
 python3.12 -m venv .venv
 ./.venv/bin/pip install -e './backend[dev]'
 ./.venv/bin/pytest backend -q
@@ -42,16 +62,18 @@ python3.12 -m venv .venv
 - 健康检查：<http://127.0.0.1:8000/health>
 - OpenAPI：<http://127.0.0.1:8000/openapi.json>
 
-再启动前端（另开一个终端）：
+另开一个终端，从仓库根目录启动前端。
 
 ```bash
 cd v1/frontend
-npm install
+npm ci
+npm run typecheck
+npm run build
 npm run dev            # http://127.0.0.1:5173
 ```
 
 `vite.config.mjs` 已把 `/api` 与 `/health` 代理到本机 8000，浏览器不跨域。
-后端未启动时前端会自动回退到内置演示数据，界面右上角可手动切换三种数据来源
+默认自动模式下，后端不可用时会回退到内置演示数据。界面左下角可手动切换三种数据来源
 （真实连接 / 演示沙盒 / 离线演示）。
 
 `.env.example` 默认使用不调用外部模型的 `fixture` Provider，足够完成前端开发和接口联调。需要验证真实大模型时，每位开发者在自己的 `.env` 中配置自己的DeepSeek密钥，不得通过Git、聊天或日志共享密钥。
@@ -68,6 +90,10 @@ Windows第一次部署请按 [`v1/docs/deployment-windows.md`](v1/docs/deploymen
 Swagger页面用于人工调试，`/openapi.json` 是前端生成类型和客户端的机器可读契约。不要从Swagger网页抓取字段，也不要让浏览器直接编排底层工具调用。
 
 ## 设计目标
+
+本项目验证一种非侵入式的企业经营数字员工：通过只读方式连接企业现有 MySQL，将订单、库存、客户、采购、生产、质量和财务数据映射为统一经营视图。Agent 不只发现异常，还要理解模糊经营目标、自主制定调查计划、调用受控工具、推动审批和执行，并用处理后的业务数据验证结果。
+
+当前版本以虚构的“麦序食品有限公司”为演示企业。它是一家位于江浙沪的区域型烘焙食品生产与经销企业，拥有一座工厂、两个仓库，并主要服务连锁咖啡、便利店、经销商和酒店客户。
 
 围绕“可直接验收的数字员工”而不是聊天问答，系统需要形成以下完整循环：
 

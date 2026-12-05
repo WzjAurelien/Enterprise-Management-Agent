@@ -1,6 +1,6 @@
 # Agent 案例记忆数据
 
-`case_memory.seed.sqlite3` 是比赛演示用的共享种子库，只包含虚构的麦序食品问答案例，可以提交到 Git。
+`case_memory.seed.sqlite3` 是共享演示种子库，只包含虚构的麦序食品问答案例，可以提交到 Git。
 
 首次拉取后，在 `v1` 目录执行：
 
